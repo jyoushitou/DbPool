@@ -1,4 +1,4 @@
-/// @file        source/body/DbPool.cpp
+/// @file        source/source/DbPool.cpp
 /// @brief       通用数据库连接池实现
 /// @author      jyoushitou
 /// @date        2026-12-27
@@ -36,7 +36,7 @@ namespace Sql
         }
     }
 
-    bool DbPool::init(const Config& config, Factory factory)
+    bool DbPool::init(const DbPoolConfig& config, Factory factory)
     {
         if (!factory)
         {

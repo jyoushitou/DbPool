@@ -151,7 +151,7 @@ endif()
 # ---------------------------------------------------------------------------
 add_executable(dbpool_mysql_service
     main.cpp
-    body/SQLWork.cpp)
+    source/SQLWork.cpp)
 
 target_include_directories(dbpool_mysql_service PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"

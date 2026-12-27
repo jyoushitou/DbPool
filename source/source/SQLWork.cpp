@@ -210,7 +210,7 @@ void StartMySQL()
     connectionConfig.database = db;
     connectionConfig.connectTimeoutSeconds = TimeOut;
 
-    Sql::DbPool::Config poolConfig;
+    Sql::DbPoolConfig poolConfig;
     poolConfig.initSize = static_cast<int>(InitSize);
     poolConfig.maxSize = static_cast<int>(MaxSize);
     poolConfig.idleTimeoutSeconds = static_cast<int>(TimeMax);

@@ -112,7 +112,7 @@ int main(int argc, char** argv)
     connectionConfig.database = db;
     connectionConfig.connectTimeoutSeconds = 5;
 
-    Sql::DbPool::Config poolConfig;
+    Sql::DbPoolConfig poolConfig;
     poolConfig.initSize = 2;
     poolConfig.maxSize = 8;
     poolConfig.idleTimeoutSeconds = 60;

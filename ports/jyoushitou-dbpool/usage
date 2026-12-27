@@ -25,6 +25,7 @@ vcpkg 安装时通过 features 只拉取所需数据库客户端：
 
     #include "Connection.h"            // 通用单连接基类
     #include "QueryResult.h"           // 通用查询结果
+    #include "DbPoolConfig.h"          // 通用连接池配置
     #include "DbPool.h"                // 通用连接池（核心组件）
     #include "MySQL_Connection.h"      // MySQL 单连接（dbpool-mysql）
     #include "SQLite_Connection.h"     // SQLite 单连接（dbpool-sqlite）

@@ -19,17 +19,17 @@
 DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封装**和一个以 `Connection` 为抽象、
 通过连接工厂接入具体后端的**通用连接池 `DbPool`**，只对数据库官方 C API 做薄封装：
 
-- **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `Connection` / `QueryResult`，不依赖任何
+- **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `Connection` / `QueryResult` / `DbPoolConfig`，不依赖任何
   数据库客户端；`dbpool-mysql`、`dbpool-sqlite`、`dbpool-postgresql`、`dbpool-sqlserver`
   各自是独立的 CMake 组件与链接目标，只依赖对应数据库的客户端库。
 - **通用层**（[Common/include](Common/include)）：`Sql::Connection` 约定
   `Ping / QueryNoReturn / Query` 以及临时连接标记、最后使用时间；`Sql::QueryResult` 提供
-  与数据库无关的 `columns + rows` 结果。
+  与数据库无关的 `columns + rows` 结果；`Sql::DbPoolConfig` 保存连接池配置。
 - **单连接封装**（根目录 `MySQL/`、`SQLite/`、`PostgreSQL/`、`SQLServer/`）：分别提供
   `Sql::MySQL::Connection`、`Sql::SQLite::Connection`、`Sql::PostgreSQL::Connection`、
   `Sql::SQLServer::Connection`，直接调用 MySQL C API / SQLite3 C API / libpq C API /
   ODBC C API 建立连接并执行 SQL。
-- **通用连接池**（`source/include/DbPool.h` / `source/body/DbPool.cpp`）：`Sql::DbPool` 完成预创建、
+- **通用连接池**（`source/include/DbPool.h` / `source/source/DbPool.cpp`）：`Sql::DbPool` 完成预创建、
   等待队列、空闲回收与 Ping 失败重建；`init(config, factory)` 的连接工厂用来创建各后端 `Connection`。
 - **RPC 微服务**（`source/`）：使用 `Sql::DbPool` 创建连接池，通过 MySQL 适配组件提供连接，经 TCP + Protobuf 提供服务。
 
@@ -77,6 +77,7 @@ DbPool/
 ├── Common/                            # ★ 通用层
 │   ├── include/
 │   │   ├── Connection.h              # 连接抽象与公共元数据
+│   │   ├── DbPoolConfig.h            # 通用连接池配置
 │   │   └── QueryResult.h              # 通用查询结果
 │   └── source/Connection.cpp         # 公共元数据实现
 ├── MySQL/                             # ★ MySQL 单连接（适配组件）
@@ -98,8 +99,8 @@ DbPool/
 │   ├── main.cpp                       # 服务入口（默认端口 60908）
 │   ├── include/SQLWork.h              # RPC 业务声明
 │   ├── include/DbPool.h               # ★ 通用连接池声明
-│   ├── body/SQLWork.cpp
-│   ├── body/DbPool.cpp                # ★ 通用连接池实现
+│   ├── source/SQLWork.cpp
+│   ├── source/DbPool.cpp              # ★ 通用连接池实现
 │   └── CMakeLists.txt
 └── README.md
 ```
@@ -233,7 +234,7 @@ cmake --install build --config Release --prefix D:/sdk/dbpool
 
 | 组件名 | CMake 目标 | 内容 | 额外依赖 |
 | ------ | ---------- | ---- | -------- |
-| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `QueryResult` | 仅 Utils、Threads |
+| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `QueryResult` / `DbPoolConfig` | 仅 Utils、Threads |
 | `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 | MySQL 客户端 |
 | `dbpool-sqlite` | `dbpool::sqlite` | SQLite 单连接 | sqlite3 |
 | `dbpool-postgresql` | `dbpool::postgresql` | PostgreSQL 单连接 | libpq |
@@ -356,7 +357,7 @@ connectionConfig.user = "root";
 connectionConfig.password = "secret";
 connectionConfig.database = "test";
 
-Sql::DbPool::Config poolConfig;
+Sql::DbPoolConfig poolConfig;
 poolConfig.initSize = 2;
 poolConfig.maxSize = 8;
 poolConfig.idleTimeoutSeconds = 60;

@@ -33,7 +33,7 @@ namespace
 
 int main()
 {
-    Sql::DbPool::Config config;
+    Sql::DbPoolConfig config;
     config.initSize = 1;
     config.maxSize = 1;
     config.idleTimeoutSeconds = 60;

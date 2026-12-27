@@ -145,11 +145,12 @@ endfunction()
 set(DBPOOL_CORE_PUBLIC_HEADERS
     "${DBPOOL_SOURCE_ROOT}/Common/include/Connection.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/QueryResult.h"
+    "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolConfig.h"
     "${DBPOOL_SOURCE_ROOT}/source/include/DbPool.h")
 
 add_library(dbpool_core ${_dbpool_library_type}
     "${DBPOOL_SOURCE_ROOT}/Common/source/Connection.cpp"
-    "${DBPOOL_SOURCE_ROOT}/source/body/DbPool.cpp"
+    "${DBPOOL_SOURCE_ROOT}/source/source/DbPool.cpp"
     ${DBPOOL_CORE_PUBLIC_HEADERS})
 dbpool_configure_target(dbpool_core dbpool_core core)
 target_include_directories(dbpool_core

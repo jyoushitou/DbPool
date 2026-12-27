@@ -15,26 +15,18 @@
 #include <thread>
 
 #include "Connection.h"
+#include "DbPoolConfig.h"
 
 namespace Sql
 {
     /// @class       DbPool
     /// @brief       通用数据库连接池
-    /// @details     连接池只依赖 Connection 和 Factory，不关心具体数据库。
+    /// @details     连接池只依赖 Connection、DbPoolConfig 和 Factory，不关心具体数据库。
     ///              调用方通过 Factory 创建 MySQL / SQLite / PostgreSQL / SQL Server 的 Connection 或自己的连接实现。
     /// @warning     驱动对象（Factory 捕获的资源）的生命周期必须覆盖连接池的使用期
     class DbPool
     {
     public:
-        /// @brief 连接池配置
-        struct Config
-        {
-            int initSize = 1;              ///< 初始化时预创建的连接数
-            int maxSize = 8;               ///< 最大连接数（含借出的连接）
-            int idleTimeoutSeconds = 60;   ///< 临时连接最大空闲秒数
-            size_t waitQueueMax = 1000;    ///< 等待队列上限；0 表示不允许排队
-        };
-
         /// @brief 连接工厂：true 表示创建临时连接，返回 nullptr 表示创建/连接失败
         using Factory = std::function<Connection*(bool tempConnect)>;
 
@@ -51,7 +43,7 @@ namespace Sql
         /// @param[in]  config  连接池配置
         /// @param[in]  factory 连接工厂（不能为空）
         /// @return     true 初始化成功；false 配置/工厂非法或预创建连接失败
-        bool init(const Config& config, Factory factory);
+        bool init(const DbPoolConfig& config, Factory factory);
 
         /// @brief      获取一条连接
         /// @return     连接对象；没有空闲连接且已达上限或创建失败时返回 nullptr
@@ -78,7 +70,7 @@ namespace Sql
     private:
         void MonitorLoop();
 
-        Config config_;                                 ///< 连接池配置
+        DbPoolConfig config_;                           ///< 连接池配置
         Factory factory_;                               ///< 连接工厂
         std::queue<Connection*> idleQueue_;            ///< 空闲连接队列
         int connectionCount_ = 0;                       ///< 当前连接总数（含借出的）
