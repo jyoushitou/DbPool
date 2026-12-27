@@ -347,11 +347,14 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 
 `Sql::Connection` 还提供 `Insert(table, columns, values)`、`Update(table, assignments, where)`、
 `Delete(table)`、`DeleteWhere(table, where)` 四个通用 DML 辅助接口，默认拼接标准 SQL 并调用 `QueryNoReturn`。
+这些接口返回 `Sql::DbResult`（`Success` / `Failed` / `NotConnected`）。
 这些参数片段会直接拼进 SQL，外部输入请自行安全转义或改用参数化 SQL。
 
 DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop(table)`，
 其他完整 DDL 语句可通过 `ExecuteDDL(sql)` 执行。这些接口默认启用，可用 `SetDDLEnabled(false)` 禁用、
-`IsDDLEnabled()` 查询状态；禁用后它们返回 false，但不会限制 `QueryNoReturn` 直接执行任意 SQL。
+`IsDDLEnabled()` 查询状态；这些接口返回 `Sql::DbResult`，其中 DDL 被禁用时返回 `Disabled`，
+未连接返回 `NotConnected`，执行失败返回 `Failed`，成功返回 `Success`。这个开关不会限制
+`QueryNoReturn` 直接执行任意 SQL。
 
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
 禁用时会返回 `ok=false` 且不执行 SQL。该开关只作用于 `Query()`，不影响 `QueryNoReturn`、DML / DDL 辅助接口

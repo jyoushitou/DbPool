@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "DbPoolConfig.h"
+
 namespace Sql
 {
     /// @brief 一行结果：列顺序与 QueryResult::columns 一致；NULL 用 std::nullopt 表示
@@ -69,56 +71,56 @@ namespace Sql
         /// @param[in]  table   表名
         /// @param[in]  columns 列名列表，如 "name,age"
         /// @param[in]  values  值列表，如 "'tom',18"
-        /// @return     true 执行成功；false 未连接或执行失败
+        /// @return     操作结果（Success / Failed / NotConnected）
         /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
-        virtual bool Insert(const std::string& table, const std::string& columns, const std::string& values);
+        virtual DbResult Insert(const std::string& table, const std::string& columns, const std::string& values);
 
         /// @brief      更新满足条件的数据
         /// @param[in]  table       表名
         /// @param[in]  assignments 赋值表达式，如 "age=18"
         /// @param[in]  where       条件表达式，如 "id=1"
-        /// @return     true 执行成功；false 未连接或执行失败
+        /// @return     操作结果（Success / Failed / NotConnected）
         /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
-        virtual bool Update(const std::string& table, const std::string& assignments, const std::string& where);
+        virtual DbResult Update(const std::string& table, const std::string& assignments, const std::string& where);
 
         /// @brief      删除表内全部数据
         /// @param[in]  table 表名
-        /// @return     true 执行成功；false 未连接或执行失败
+        /// @return     操作结果（Success / Failed / NotConnected）
         /// @warning    删除全表数据且不可恢复；SQL 片段直接拼接
-        virtual bool Delete(const std::string& table);
+        virtual DbResult Delete(const std::string& table);
 
         /// @brief      按条件删除数据
         /// @param[in]  table 表名
         /// @param[in]  where 条件表达式，如 "id=1"
-        /// @return     true 执行成功；false 未连接或执行失败
+        /// @return     操作结果（Success / Failed / NotConnected）
         /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
-        virtual bool DeleteWhere(const std::string& table, const std::string& where);
+        virtual DbResult DeleteWhere(const std::string& table, const std::string& where);
 
         /// @brief      创建表
         /// @param[in]  table      表名
         /// @param[in]  definition 列定义与约束，如 "id INTEGER PRIMARY KEY, name TEXT"
-        /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败
+        /// @return     操作结果（Success / Failed / Disabled / NotConnected）
         /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义
-        virtual bool Create(const std::string& table, const std::string& definition);
+        virtual DbResult Create(const std::string& table, const std::string& definition);
 
         /// @brief      修改表结构
         /// @param[in]  table  表名
         /// @param[in]  action 修改动作，如 "ADD COLUMN age INTEGER"
-        /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败
+        /// @return     操作结果（Success / Failed / Disabled / NotConnected）
         /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义
-        virtual bool Alter(const std::string& table, const std::string& action);
+        virtual DbResult Alter(const std::string& table, const std::string& action);
 
         /// @brief      删除表
         /// @param[in]  table 表名
-        /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败
+        /// @return     操作结果（Success / Failed / Disabled / NotConnected）
         /// @warning    删除表及其中全部数据且不可恢复；SQL 片段直接拼接
-        virtual bool Drop(const std::string& table);
+        virtual DbResult Drop(const std::string& table);
 
         /// @brief      执行 DDL 语句（CREATE / ALTER / DROP / TRUNCATE 等）
         /// @param[in]  sql 完整 DDL SQL
-        /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败
+        /// @return     操作结果（Success / Failed / Disabled / NotConnected）
         /// @note       仅在 DDL 已启用时执行；QueryNoReturn 不受该开关限制
-        virtual bool ExecuteDDL(const std::string& sql);
+        virtual DbResult ExecuteDDL(const std::string& sql);
 
         /// @brief      设置是否允许通过 ExecuteDDL 执行 DDL
         /// @param[in]  enabled true 允许；false 禁止

@@ -55,6 +55,14 @@ int main()
         {
             return Fail("Ping() on closed connection should return false");
         }
+        if (conn.Insert("t", "v", "'x'") != Sql::DbResult::NotConnected)
+        {
+            return Fail("DML on a closed connection should return NotConnected");
+        }
+        if (conn.ExecuteDDL("CREATE TABLE t (id INTEGER);") != Sql::DbResult::NotConnected)
+        {
+            return Fail("DDL on a closed connection should return NotConnected");
+        }
     }
 
     // 2) 通用连接池：未 init 时等待队列可用，shutdown 可安全清理

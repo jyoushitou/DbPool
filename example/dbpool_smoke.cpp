@@ -29,6 +29,11 @@ namespace
         std::printf("dbpool smoke test FAILED: %s\n", what);
         return 1;
     }
+
+    bool Succeeded(Sql::DbResult result)
+    {
+        return result == Sql::DbResult::Success;
+    }
 } // namespace
 
 int main()
@@ -80,11 +85,11 @@ int main()
     }
 
     if (!conn->QueryNoReturn("CREATE TABLE dml_t (id INTEGER PRIMARY KEY, v TEXT);") ||
-        !conn->Insert("dml_t", "v", "'a'") ||
-        !conn->Update("dml_t", "v='b'", "v='a'") ||
-        !conn->DeleteWhere("dml_t", "v='b'") ||
-        !conn->Insert("dml_t", "v", "'c'") ||
-        !conn->Delete("dml_t"))
+        !Succeeded(conn->Insert("dml_t", "v", "'a'")) ||
+        !Succeeded(conn->Update("dml_t", "v='b'", "v='a'")) ||
+        !Succeeded(conn->DeleteWhere("dml_t", "v='b'")) ||
+        !Succeeded(conn->Insert("dml_t", "v", "'c'")) ||
+        !Succeeded(conn->Delete("dml_t")))
     {
         return Fail("DML helpers on Connection failed");
     }
@@ -109,7 +114,8 @@ int main()
     {
         return Fail("disabled Query() should fail");
     }
-    if (!conn->Insert("t", "v", "'raw-off'") || !conn->DeleteWhere("t", "v='raw-off'"))
+    if (!Succeeded(conn->Insert("t", "v", "'raw-off'")) ||
+        !Succeeded(conn->DeleteWhere("t", "v='raw-off'")))
     {
         return Fail("DML helpers should still work while raw Query is disabled");
     }
@@ -129,8 +135,8 @@ int main()
     {
         return Fail("DDL interface should be enabled by default");
     }
-    if (!conn->Create("ddl_t", "id INTEGER PRIMARY KEY") ||
-        !conn->Alter("ddl_t", "ADD COLUMN v TEXT"))
+    if (!Succeeded(conn->Create("ddl_t", "id INTEGER PRIMARY KEY")) ||
+        !Succeeded(conn->Alter("ddl_t", "ADD COLUMN v TEXT")))
     {
         return Fail("DDL helpers failed");
     }
@@ -141,7 +147,8 @@ int main()
     }
 
     conn->SetDDLEnabled(false);
-    if (conn->IsDDLEnabled() || conn->Drop("ddl_t") || conn->ExecuteDDL("DROP TABLE ddl_t;"))
+    if (conn->IsDDLEnabled() || conn->Drop("ddl_t") != Sql::DbResult::Disabled ||
+        conn->ExecuteDDL("DROP TABLE ddl_t;") != Sql::DbResult::Disabled)
     {
         return Fail("DDL disable switch did not block DDL interfaces");
     }
@@ -152,7 +159,7 @@ int main()
     }
 
     conn->SetDDLEnabled(true);
-    if (!conn->IsDDLEnabled() || !conn->Drop("ddl_t"))
+    if (!conn->IsDDLEnabled() || !Succeeded(conn->Drop("ddl_t")))
     {
         return Fail("Drop() did not work after re-enabling DDL");
     }
@@ -161,7 +168,8 @@ int main()
     {
         return Fail("Drop() did not drop the table");
     }
-    if (!conn->ExecuteDDL("CREATE TABLE ddl_raw_t (id INTEGER);") || !conn->Drop("ddl_raw_t"))
+    if (!Succeeded(conn->ExecuteDDL("CREATE TABLE ddl_raw_t (id INTEGER);")) ||
+        !Succeeded(conn->Drop("ddl_raw_t")))
     {
         return Fail("ExecuteDDL() did not work after re-enabling");
     }

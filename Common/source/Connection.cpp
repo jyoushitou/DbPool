@@ -10,6 +10,15 @@
 
 namespace Sql
 {
+    namespace
+    {
+        /// @brief 把底层布尔执行结果转换为通用状态
+        DbResult ToDbResult(bool ok)
+        {
+            return ok ? DbResult::Success : DbResult::Failed;
+        }
+    } // namespace
+
     Connection::Connection(bool tempConnect)
         : TempConnect(tempConnect), LastUsedTime(Utils::Time::nowTime())
     {
@@ -48,50 +57,71 @@ namespace Sql
         return rawQueryEnabled_;
     }
 
-    bool Connection::Insert(const std::string& table, const std::string& columns, const std::string& values)
+    DbResult Connection::Insert(const std::string& table, const std::string& columns, const std::string& values)
     {
-        return QueryNoReturn("insert into " + table + " (" + columns + ") values (" + values + ");");
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+        return ToDbResult(QueryNoReturn("insert into " + table + " (" + columns + ") values (" + values + ");"));
     }
 
-    bool Connection::Update(const std::string& table, const std::string& assignments, const std::string& where)
+    DbResult Connection::Update(const std::string& table, const std::string& assignments, const std::string& where)
     {
-        return QueryNoReturn("update " + table + " set " + assignments + " where " + where);
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+        return ToDbResult(QueryNoReturn("update " + table + " set " + assignments + " where " + where));
     }
 
-    bool Connection::Delete(const std::string& table)
+    DbResult Connection::Delete(const std::string& table)
     {
-        return QueryNoReturn("delete from " + table);
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+        return ToDbResult(QueryNoReturn("delete from " + table));
     }
 
-    bool Connection::DeleteWhere(const std::string& table, const std::string& where)
+    DbResult Connection::DeleteWhere(const std::string& table, const std::string& where)
     {
-        return QueryNoReturn("delete from " + table + " where " + where);
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+        return ToDbResult(QueryNoReturn("delete from " + table + " where " + where));
     }
 
-    bool Connection::Create(const std::string& table, const std::string& definition)
+    DbResult Connection::Create(const std::string& table, const std::string& definition)
     {
         return ExecuteDDL("create table " + table + " (" + definition + ");");
     }
 
-    bool Connection::Alter(const std::string& table, const std::string& action)
+    DbResult Connection::Alter(const std::string& table, const std::string& action)
     {
         return ExecuteDDL("alter table " + table + " " + action + ";");
     }
 
-    bool Connection::Drop(const std::string& table)
+    DbResult Connection::Drop(const std::string& table)
     {
         return ExecuteDDL("drop table " + table + ";");
     }
 
-    bool Connection::ExecuteDDL(const std::string& sql)
+    DbResult Connection::ExecuteDDL(const std::string& sql)
     {
         if (!ddlEnabled_)
         {
             Utils::Out::Release::outErr("DDL 接口已禁用，拒绝执行 DDL");
-            return false;
+            return DbResult::Disabled;
         }
 
-        return QueryNoReturn(sql);
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+
+        return ToDbResult(QueryNoReturn(sql));
     }
 
     void Connection::SetDDLEnabled(bool enabled) noexcept
