@@ -24,7 +24,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   各自是独立的 CMake 组件与链接目标，只依赖对应数据库的客户端库。
 - **通用层**（[Common/include](Common/include)）：`Sql::Connection` 约定
   `Ping / QueryNoReturn / Query`、连接状态（`IsConnected()`）、临时连接标记与最后使用时间，并提供 `Insert / Update / Delete / DeleteWhere`
-  通用 DML 接口和 `ExecuteDDL` 通用 DDL 接口；`Sql::QueryResult` 提供
+  通用 DML 接口和 `Create / Alter / Drop / ExecuteDDL` 通用 DDL 接口；`Sql::QueryResult` 提供
   与数据库无关的 `columns + rows` 结果；`Sql::DbPoolConfig` 保存连接池配置；
   `Sql::ConnectionConfig` 保存地址、端口、账号、密码、数据库名和建连超时。
   MySQL / PostgreSQL / SQL Server 的 `Config` 继承 `Sql::ConnectionConfig`，只补充各自专属选项；
@@ -349,9 +349,9 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 `Delete(table)`、`DeleteWhere(table, where)` 四个通用 DML 辅助接口，默认拼接标准 SQL 并调用 `QueryNoReturn`。
 这些参数片段会直接拼进 SQL，外部输入请自行安全转义或改用参数化 SQL。
 
-DDL（CREATE / ALTER / DROP 等完整语句）通过 `ExecuteDDL(sql)` 执行。该接口默认启用，
-可用 `SetDDLEnabled(false)` 禁用、`IsDDLEnabled()` 查询状态；禁用后 `ExecuteDDL` 返回 false，
-但不会限制 `QueryNoReturn` 直接执行任意 SQL。
+DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop(table)`，
+其他完整 DDL 语句可通过 `ExecuteDDL(sql)` 执行。这些接口默认启用，可用 `SetDDLEnabled(false)` 禁用、
+`IsDDLEnabled()` 查询状态；禁用后它们返回 false，但不会限制 `QueryNoReturn` 直接执行任意 SQL。
 
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
 禁用时会返回 `ok=false` 且不执行 SQL。该开关只作用于 `Query()`，不影响 `QueryNoReturn`、DML / DDL 辅助接口

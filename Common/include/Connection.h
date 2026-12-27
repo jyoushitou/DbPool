@@ -94,6 +94,26 @@ namespace Sql
         /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
         virtual bool DeleteWhere(const std::string& table, const std::string& where);
 
+        /// @brief      创建表
+        /// @param[in]  table      表名
+        /// @param[in]  definition 列定义与约束，如 "id INTEGER PRIMARY KEY, name TEXT"
+        /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败
+        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义
+        virtual bool Create(const std::string& table, const std::string& definition);
+
+        /// @brief      修改表结构
+        /// @param[in]  table  表名
+        /// @param[in]  action 修改动作，如 "ADD COLUMN age INTEGER"
+        /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败
+        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义
+        virtual bool Alter(const std::string& table, const std::string& action);
+
+        /// @brief      删除表
+        /// @param[in]  table 表名
+        /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败
+        /// @warning    删除表及其中全部数据且不可恢复；SQL 片段直接拼接
+        virtual bool Drop(const std::string& table);
+
         /// @brief      执行 DDL 语句（CREATE / ALTER / DROP / TRUNCATE 等）
         /// @param[in]  sql 完整 DDL SQL
         /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败

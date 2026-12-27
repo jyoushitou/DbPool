@@ -68,6 +68,21 @@ namespace Sql
         return QueryNoReturn("delete from " + table + " where " + where);
     }
 
+    bool Connection::Create(const std::string& table, const std::string& definition)
+    {
+        return ExecuteDDL("create table " + table + " (" + definition + ");");
+    }
+
+    bool Connection::Alter(const std::string& table, const std::string& action)
+    {
+        return ExecuteDDL("alter table " + table + " " + action + ";");
+    }
+
+    bool Connection::Drop(const std::string& table)
+    {
+        return ExecuteDDL("drop table " + table + ";");
+    }
+
     bool Connection::ExecuteDDL(const std::string& sql)
     {
         if (!ddlEnabled_)

@@ -129,15 +129,21 @@ int main()
     {
         return Fail("DDL interface should be enabled by default");
     }
-    if (!conn->ExecuteDDL("CREATE TABLE ddl_t (id INTEGER PRIMARY KEY);"))
+    if (!conn->Create("ddl_t", "id INTEGER PRIMARY KEY") ||
+        !conn->Alter("ddl_t", "ADD COLUMN v TEXT"))
     {
-        return Fail("ExecuteDDL() failed");
+        return Fail("DDL helpers failed");
+    }
+    Sql::QueryResult altered = conn->Query("SELECT v FROM ddl_t;");
+    if (!altered.ok)
+    {
+        return Fail("Alter() did not add the column");
     }
 
     conn->SetDDLEnabled(false);
-    if (conn->IsDDLEnabled() || conn->ExecuteDDL("DROP TABLE ddl_t;"))
+    if (conn->IsDDLEnabled() || conn->Drop("ddl_t") || conn->ExecuteDDL("DROP TABLE ddl_t;"))
     {
-        return Fail("DDL disable switch did not block ExecuteDDL()");
+        return Fail("DDL disable switch did not block DDL interfaces");
     }
     Sql::QueryResult stillExists = conn->Query("SELECT COUNT(*) FROM ddl_t;");
     if (!stillExists.ok)
@@ -146,14 +152,18 @@ int main()
     }
 
     conn->SetDDLEnabled(true);
-    if (!conn->IsDDLEnabled() || !conn->ExecuteDDL("DROP TABLE ddl_t;"))
+    if (!conn->IsDDLEnabled() || !conn->Drop("ddl_t"))
     {
-        return Fail("ExecuteDDL() did not work after re-enabling");
+        return Fail("Drop() did not work after re-enabling DDL");
     }
     Sql::QueryResult afterDrop = conn->Query("SELECT COUNT(*) FROM ddl_t;");
     if (afterDrop.ok)
     {
-        return Fail("ExecuteDDL() did not drop the table");
+        return Fail("Drop() did not drop the table");
+    }
+    if (!conn->ExecuteDDL("CREATE TABLE ddl_raw_t (id INTEGER);") || !conn->Drop("ddl_raw_t"))
+    {
+        return Fail("ExecuteDDL() did not work after re-enabling");
     }
 
     pool.ReConnection(conn);
