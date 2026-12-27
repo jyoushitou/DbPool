@@ -40,6 +40,27 @@ namespace Sql
         return QueryNoReturn("delete from " + table + " where " + where);
     }
 
+    bool Connection::ExecuteDDL(const std::string& sql)
+    {
+        if (!ddlEnabled_)
+        {
+            Utils::Out::Release::outErr("DDL 接口已禁用，拒绝执行 DDL");
+            return false;
+        }
+
+        return QueryNoReturn(sql);
+    }
+
+    void Connection::SetDDLEnabled(bool enabled) noexcept
+    {
+        ddlEnabled_ = enabled;
+    }
+
+    bool Connection::IsDDLEnabled() const noexcept
+    {
+        return ddlEnabled_;
+    }
+
     long long Connection::GetLastSeconds() const noexcept
     {
         return static_cast<long long>(Utils::Time::computeTime(LastUsedTime));

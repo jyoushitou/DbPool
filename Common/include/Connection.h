@@ -29,7 +29,7 @@ namespace Sql
     /// @brief       通用单连接基类（单连接对象的基类）
     /// @details     保存连接池需要的公共元数据（临时连接标记、最后使用时间），并约定
     ///              各数据库适配组件都必须实现的 Ping / 执行 / 查询接口，并提供基于 QueryNoReturn 的
-    ///              通用 Insert / Update / Delete / DeleteWhere 辅助接口。
+    ///              通用 Insert / Update / Delete / DeleteWhere 与 ExecuteDDL 辅助接口。
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
     class Connection
     {
@@ -87,6 +87,19 @@ namespace Sql
         /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
         virtual bool DeleteWhere(const std::string& table, const std::string& where);
 
+        /// @brief      执行 DDL 语句（CREATE / ALTER / DROP / TRUNCATE 等）
+        /// @param[in]  sql 完整 DDL SQL
+        /// @return     true 执行成功；false DDL 被禁用、未连接或执行失败
+        /// @note       仅在 DDL 已启用时执行；QueryNoReturn 不受该开关限制
+        virtual bool ExecuteDDL(const std::string& sql);
+
+        /// @brief      设置是否允许通过 ExecuteDDL 执行 DDL
+        /// @param[in]  enabled true 允许；false 禁止
+        void SetDDLEnabled(bool enabled) noexcept;
+
+        /// @brief      DDL 接口当前是否可用
+        bool IsDDLEnabled() const noexcept;
+
         /// @brief      获取连接类型
         /// @return     true 临时连接；false 常驻连接
         bool GetTempConnect() const noexcept;
@@ -101,5 +114,8 @@ namespace Sql
     protected:
         bool TempConnect;                                      ///< 连接类型：true 临时连接
         std::time_t LastUsedTime;                               ///< 最后一次使用时间（Utils::Time 时间戳）
+
+    private:
+        bool ddlEnabled_ = true;                                ///< 是否允许通过 ExecuteDDL 执行 DDL
     };
 } // namespace Sql
