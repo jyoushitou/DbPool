@@ -130,7 +130,7 @@ namespace Sql::SQLServer
                 return config.connectionString;
             }
 
-            std::string server = config.server;
+            std::string server = config.host;
             if (config.port != 0)
             {
                 server += "," + std::to_string(config.port);
@@ -196,10 +196,10 @@ namespace Sql::SQLServer
             return false;
         }
 
-        if (config.loginTimeoutSeconds > 0)
+        if (config.connectTimeoutSeconds > 0)
         {
             SQLSetConnectAttr(newDbc, SQL_ATTR_LOGIN_TIMEOUT,
-                              reinterpret_cast<SQLPOINTER>(static_cast<uintptr_t>(config.loginTimeoutSeconds)), 0);
+                              reinterpret_cast<SQLPOINTER>(static_cast<uintptr_t>(config.connectTimeoutSeconds)), 0);
         }
 
         const std::string connectionString = BuildConnectionString(config);

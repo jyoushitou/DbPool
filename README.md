@@ -25,7 +25,9 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - **通用层**（[Common/include](Common/include)）：`Sql::Connection` 约定
   `Ping / QueryNoReturn / Query` 以及临时连接标记、最后使用时间；`Sql::QueryResult` 提供
   与数据库无关的 `columns + rows` 结果；`Sql::DbPoolConfig` 保存连接池配置；
-  `Sql::ConnectionConfig` 保存地址、端口、账号和密码。
+  `Sql::ConnectionConfig` 保存地址、端口、账号、密码、数据库名和建连超时。
+  MySQL / PostgreSQL / SQL Server 的 `Config` 继承 `Sql::ConnectionConfig`，只补充各自专属选项；
+  SQLite 使用独立的路径配置。
 - **单连接封装**（根目录 `MySQL/`、`SQLite/`、`PostgreSQL/`、`SQLServer/`）：分别提供
   `Sql::MySQL::Connection`、`Sql::SQLite::Connection`、`Sql::PostgreSQL::Connection`、
   `Sql::SQLServer::Connection`，直接调用 MySQL C API / SQLite3 C API / libpq C API /
@@ -325,7 +327,7 @@ if (mysql.Connect(mysqlConfig))
 
 // SQL Server 单连接（ODBC C API）；driver 默认 ODBC Driver 18 for SQL Server
 Sql::SQLServer::Config sqlServerConfig;
-sqlServerConfig.server = "127.0.0.1";
+sqlServerConfig.host = "127.0.0.1";
 sqlServerConfig.port = 1433;
 sqlServerConfig.database = "master";
 sqlServerConfig.trustedConnection = true;   // Windows 集成认证

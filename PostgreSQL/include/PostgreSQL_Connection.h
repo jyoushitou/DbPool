@@ -12,18 +12,21 @@
 
 #include "Utils.h"
 #include "Connection.h"
+#include "DbPoolConfig.h"
 
 namespace Sql::PostgreSQL
 {
     /// @brief PostgreSQL 连接参数
-    struct Config
+    /// @details 继承公共的地址、端口、账号、密码、数据库名和建连超时，补充 PostgreSQL 专属选项
+    struct Config : Sql::ConnectionConfig
     {
-        std::string host = "127.0.0.1";          ///< 主机地址
-        unsigned short port = 5432;              ///< 端口
-        std::string user;                        ///< 用户名
-        std::string password;                    ///< 密码
-        std::string database = "postgres";       ///< 数据库名
-        unsigned int connectTimeoutSeconds = 5;  ///< 建连超时（秒）
+        /// @brief 设置 PostgreSQL 默认端口 5432 与默认数据库 postgres
+        Config()
+        {
+            port = 5432;
+            database = "postgres";
+        }
+
         std::string sslMode = "prefer";          ///< sslmode 参数（disable / require / verify-full 等）
         std::string applicationName = "dbpool";  ///< application_name 参数
     };

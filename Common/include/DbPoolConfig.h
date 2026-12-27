@@ -11,13 +11,15 @@
 
 namespace Sql
 {
-    /// @brief 保存数据库地址、端口、账号和密码
+    /// @brief 数据库连接公共配置（地址、端口、账号、密码、数据库名和建连超时），各数据库 Config 可继承
     struct ConnectionConfig
     {
-        std::string host = "127.0.0.1";   ///< 服务器地址（主机名或 IP）
-        unsigned short port = 0;          ///< 服务器端口；0 表示由适配组件使用默认端口
+        std::string host = "127.0.0.1";   ///< 服务器地址（主机名、IP 或数据库实例地址）
+        unsigned short port = 0;          ///< 服务器端口；0 表示未指定，由适配组件决定
         std::string user;                 ///< 账号
         std::string password;             ///< 密码
+        std::string database;             ///< 数据库名
+        unsigned int connectTimeoutSeconds = 5; ///< 建连超时（秒）
     };
 
     /// @brief 通用连接池配置

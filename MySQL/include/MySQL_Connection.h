@@ -22,18 +22,20 @@
 // 统一日志 / IO 组件（vcpkg 包 jyoushitou-utils，导入目标 jyoushitou::Utils）
 #include "Utils.h"
 #include "Connection.h"
+#include "DbPoolConfig.h"
 
 namespace Sql::MySQL
 {
     /// @brief MySQL 连接参数
-    struct Config
+    /// @details 继承公共的地址、端口、账号、密码、数据库名和建连超时，只覆盖 MySQL 默认值
+    struct Config : Sql::ConnectionConfig
     {
-        std::string host = "127.0.0.1";                ///< 服务器地址
-        unsigned short port = 3306;                    ///< 服务器端口
-        std::string user = "root";                     ///< 用户名
-        std::string password;                          ///< 密码
-        std::string database;                          ///< 数据库名
-        unsigned int connectTimeoutSeconds = 5;        ///< 建连超时（秒）
+        /// @brief 设置 MySQL 默认端口 3306 与默认账号 root
+        Config()
+        {
+            port = 3306;
+            user = "root";
+        }
     };
 
     /// @class       Connection

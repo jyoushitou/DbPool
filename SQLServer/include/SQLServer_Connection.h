@@ -21,34 +21,33 @@
 
 #include "Utils.h"
 #include "Connection.h"
+#include "DbPoolConfig.h"
 
 namespace Sql::SQLServer
 {
     /// @brief SQL Server（ODBC）连接参数
-    struct Config
+    /// @details 继承公共的 host/port/user/password/database/connectTimeoutSeconds：
+    ///          host 可以是主机名、实例名、tcp:host 或 lpc:host；port=0 表示不追加 ",port"；
+    ///          user/password 仅在 trustedConnection=false 时使用；connectTimeoutSeconds 作为登录超时。
+    ///          connectionString 非空时直接使用完整连接字符串，忽略零散字段。
+    struct Config : Sql::ConnectionConfig
     {
-        /// @brief 完整 ODBC 连接字符串；非空时直接使用，忽略下面的零散字段
+        /// @brief 设置 SQL Server 默认端口 1433
+        Config()
+        {
+            port = 1433;
+        }
+
+        /// @brief 完整 ODBC 连接字符串；非空时直接使用，忽略零散字段
         std::string connectionString;
         /// @brief ODBC 驱动名称（Driver=）
         std::string driver = "ODBC Driver 18 for SQL Server";
-        /// @brief 服务器地址；可以是主机名、实例名、tcp:host 或 lpc:host（共享内存）
-        std::string server = "127.0.0.1";
-        /// @brief 端口；0 表示不追加 ",port"（例如使用 lpc: 共享内存时）
-        unsigned short port = 1433;
-        /// @brief 数据库名
-        std::string database;
-        /// @brief 登录用户名（trustedConnection=false 时使用）
-        std::string user;
-        /// @brief 登录密码（trustedConnection=false 时使用）
-        std::string password;
         /// @brief true 使用 Windows 集成认证（Trusted_Connection=yes）
         bool trustedConnection = false;
         /// @brief 是否要求加密（Driver 18 默认会加密，本地调试通常设为 false）
         bool encrypt = false;
         /// @brief Encrypt=yes 时是否信任服务器证书
         bool trustServerCertificate = true;
-        /// @brief 登录超时时间（秒）
-        unsigned int loginTimeoutSeconds = 5;
     };
 
     /// @class       Connection

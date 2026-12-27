@@ -22,7 +22,8 @@ namespace
 int main()
 {
     Sql::SQLServer::Config config;
-    if (config.port != 1433 || config.driver.empty())
+    if (config.port != 1433 || config.driver.empty() || config.connectTimeoutSeconds != 5 ||
+        !config.database.empty())
     {
         return Fail("unexpected default config");
     }
@@ -50,13 +51,13 @@ int main()
 
     Sql::SQLServer::Config liveConfig;
     const char* server = std::getenv("DBPOOL_SQLSERVER_SERVER");
-    liveConfig.server = (server != nullptr && *server != '\0') ? server : "lpc:localhost";
+    liveConfig.host = (server != nullptr && *server != '\0') ? server : "lpc:localhost";
     liveConfig.port = 0;
     liveConfig.database = "master";
     liveConfig.trustedConnection = true;
     liveConfig.encrypt = false;
     liveConfig.trustServerCertificate = true;
-    liveConfig.loginTimeoutSeconds = 5;
+    liveConfig.connectTimeoutSeconds = 5;
 
     Sql::SQLServer::Connection liveConn(true);
     if (!liveConn.Connect(liveConfig))

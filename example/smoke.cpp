@@ -24,6 +24,13 @@ namespace
 
 int main()
 {
+    Sql::MySQL::Config config;
+    if (config.host != "127.0.0.1" || config.port != 3306 || config.user != "root" ||
+        !config.password.empty() || !config.database.empty() || config.connectTimeoutSeconds != 5)
+    {
+        return Fail("unexpected default MySQL Config");
+    }
+
     // 1) MySQL 单连接：不连库也能构造/析构，且状态正确
     {
         Sql::MySQL::Connection conn(true);
