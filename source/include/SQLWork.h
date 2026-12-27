@@ -2,20 +2,17 @@
 #pragma once
 
 // 官方库
-#include <iostream>
-#include <string>
-#include <memory>
-#include <thread>
-#include <csignal>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
 
 // 工具类
 #include "Utils.h"
 
 // 消息端
 #include "NetServer.h"
-#include "Message.h"
-#include <boost/asio.hpp>
 
 #include "Common.pb.h"
 #include "MySQL.pb.h"
@@ -26,17 +23,12 @@
 #include "MySQL_Pool.h"
 #include "ThreadPool.h"
 
-#ifdef _WIN32
-// 需要显式包含，否则 BOOL / WINAPI / DWORD 未定义
-#include <windows.h>
-#endif
-
 //===变量===
 
 // 通讯
 
 // 配置中心服务ID，后续替换为真正的校验
-constexpr int ConfigServiceID = 4;
+constexpr int ConfigServiceID = static_cast<int>(Utils::ServiceID::ConfigCenter);
 
 // 全局服务器指针，供信号处理函数使用
 inline std::shared_ptr<Net::Server::Server> server_ptr;
@@ -51,8 +43,6 @@ inline std::unique_ptr<ThreadPool::ThreadPool> threadpool = nullptr;
 
 // 配置全局变量（TODO后期从配置中心获取）
 
-// 服务器ID
-inline int serviceID = 2;
 // ip
 inline std::string ip = "";
 // 端口
@@ -87,6 +77,10 @@ inline std::atomic<bool> InitMySQL(false);
 // 服务器启动函数
 void RunServer(int port = 60908);
 
+// 收到一条客户端消息（新 Net 库的回调，在 IO 线程中执行）
+void HandleMessage(const std::shared_ptr<Net::Server::Session>& session, const unsigned long long& msg_id,
+                   const std::string& msg);
+
 // 校验配置中心传来的参数
 bool CheckConfigMessage(const sql::sql_node& node);
 
@@ -103,12 +97,12 @@ Sql::MySQLTask BuildMySQLTask(const int& type, const std::string& msg);
 std::string recv_select(int type, MYSQL_RES* res);
 
 // 将MySQL打包成任务
-void MySQLWork(std::shared_ptr<Net::Server::Session> session, uint32_t msg_id, int node_type,
+void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long msg_id, int node_type,
                const std::string& request_data);
 
 // 执行任务
 void RunTaskAndReply(Sql::MySQLTask task, Sql::Connection* conn, std::shared_ptr<Net::Server::Session> session,
-                     uint32_t msg_id);
+                     unsigned long long msg_id);
 // 停止工作
 void ShutDownMySQL();
 

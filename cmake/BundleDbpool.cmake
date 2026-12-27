@@ -60,6 +60,35 @@ if(DBPOOL_BUNDLE_MYSQL_SUBFILES)
     endforeach()
 endif()
 
+# Utils 头文件保留相对目录结构（Utils.h 会包含 Out/、File/、ServiceID/、Time/ 下的头文件）
+if(DBPOOL_BUNDLE_UTILS_HEADERS)
+    foreach(_file IN LISTS DBPOOL_BUNDLE_UTILS_HEADERS)
+        if(NOT EXISTS "${_file}")
+            message(WARNING "dbpool_bundle: 跳过不存在的 Utils 头文件 ${_file}")
+            continue()
+        endif()
+
+        file(RELATIVE_PATH _rel "${DBPOOL_BUNDLE_UTILS_INCLUDE_DIR}" "${_file}")
+        if(_rel MATCHES "^\\.\\." OR IS_ABSOLUTE "${_rel}")
+            message(WARNING "dbpool_bundle: 跳过不在 Utils 包含目录内的文件 ${_file}")
+            continue()
+        endif()
+
+        get_filename_component(_rel_dir "${_rel}" DIRECTORY)
+        if(_rel_dir)
+            file(MAKE_DIRECTORY "${DBPOOL_BUNDLE_DIR}/${_rel_dir}")
+        endif()
+
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_file}" "${DBPOOL_BUNDLE_DIR}/${_rel}"
+            RESULT_VARIABLE _result)
+        if(NOT _result EQUAL 0)
+            message(FATAL_ERROR "dbpool_bundle: 复制失败 ${_file}")
+        endif()
+        math(EXPR _copied "${_copied} + 1")
+    endforeach()
+endif()
+
 if(DBPOOL_BUNDLE_LINKAGE STREQUAL "SHARED")
     set(_link_hint "dbpool.lib  （Windows 导入库）或 -ldbpool（Linux）")
     set(_runtime_hint "运行期需要 dbpool.dll 与本 exe 同目录，或位于 PATH 中；Linux 需把本目录加入 LD_LIBRARY_PATH")
@@ -69,28 +98,32 @@ else()
 endif()
 
 file(WRITE "${DBPOOL_BUNDLE_DIR}/README.txt"
-"dbpool ${DBPOOL_BUNDLE_VERSION} —— MySQL 连接池组件（扁平交付目录）
+"dbpool ${DBPOOL_BUNDLE_VERSION} —— MySQL 连接池 + 多数据库单连接封装
 
 本目录同时包含头文件与链接库，整个目录复制到任意位置即可使用。
 
 目录内容
 --------
-  MySQL_Pool.h        连接池接口
-  MySQL_Connection.h  单条 MySQL 连接接口
+  MySQL_Pool.h / MySQL_Connection.h             MySQL 连接与原有连接池
+  SQLite_Connection.h                           SQLite 单连接（构建时启用）
+  PostgreSQL_Connection.h                       PostgreSQL 单连接（构建时启用）
+  IConnection.h / QueryResult.h / DbPool.h       通用单连接接口、查询结果与通用连接池
   ${_link_hint}
   mysql.h / mysql_com.h / ...         MySQL 客户端头文件（如构建时可用）
-  mysql/                              上述头文件内部相对包含的子目录
   libmysql.lib / libmysql.dll          MySQL 客户端库
-  Utils.h / Message.h / Utils.lib / Utils.dll   统一日志组件（如构建时可用）
+  sqlite3.lib / sqlite3.dll            SQLite 客户端库（如构建时可用）
+  libpq.lib / libpq.dll                PostgreSQL 客户端库（如构建时可用）
+  Utils.h / Exit.h / Out.h / Utils.lib / Utils.dll   统一日志组件（如构建时可用）
+  Out/ File/ ServiceID/ Time/            Utils 的子目录头文件（需与 Utils.h 一起保留）
   ${_runtime_hint}
 
 直接编译（不使用 CMake）
 ------------------------
   Windows (MSVC):
-    cl /std:c++17 /EHsc /I. your.cpp /link dbpool.lib libmysql.lib
+    cl /std:c++17 /EHsc /utf-8 /I. your.cpp /link dbpool.lib libmysql.lib Utils.lib
 
   Linux (GCC/Clang):
-    g++ -std=c++17 -I. your.cpp -L. -ldbpool -lmysqlclient -lpthread
+    g++ -std=c++17 -I. your.cpp -L. -ldbpool -lmysqlclient -lUtils -lpthread
 
 示例代码
 --------

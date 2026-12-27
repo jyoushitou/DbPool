@@ -42,7 +42,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     endif()
 endif()
 
-# 本项目依赖用 vcpkg 经典模式安装（utils / libmysql 等），因此显式关闭清单模式：
+# 本项目依赖用 vcpkg 经典模式安装（jyoushitou-utils / libmysql 等），因此显式关闭清单模式：
 # 否则若仓库根目录出现 vcpkg.json，vcpkg 会改用 <build>/vcpkg_installed 安装目录，
 # 导致已安装的全局包全部“不可见”（甚至被判定为多余而卸载）。
 set(VCPKG_MANIFEST_MODE OFF CACHE BOOL "关闭 vcpkg 清单模式，复用全局已安装目录")
@@ -78,34 +78,38 @@ option(DBPOOL_BUNDLE_WITH_MYSQL "把 MySQL 客户端头文件/DLL/导入库一�
 option(DBPOOL_BUNDLE_WITH_UTILS "把 Utils 组件的头文件/库一并放进交付目录" ON)
 option(DBPOOL_BUILD_TESTS "构建冒烟测试（验证头文件 + 库可正常链接）" OFF)
 option(DBPOOL_BUILD_EXAMPLE "构建独立可运行的演示程序 dbpool_demo" ON)
-option(DBPOOL_BUILD_MYSQL_SERVICE "同时构建 MySQL RPC 微服务（需要仓库外的 ../../common/cpp）" OFF)
+option(DBPOOL_BUILD_MYSQL_SERVICE "同时构建 MySQL RPC 微服务（需要 vcpkg 的 jyoushitou-commonnet 以及外部 proto / ThreadPool）" OFF)
+option(DBPOOL_BUILD_SQLITE "构建 SQLite 连接后端（需要 vcpkg 的 sqlite3）" ON)
+option(DBPOOL_BUILD_POSTGRESQL "构建 PostgreSQL 连接后端（需要 libpq；找不到时跳过）" ON)
 
 set(DBPOOL_BUNDLE_DIR "${CMAKE_BINARY_DIR}/dbpool-${PROJECT_VERSION}"
     CACHE PATH "扁平交付目录（.h 与 .lib/.so 同目录），默认在构建目录内，不污染源码树")
 
 # ============================================================
 # 依赖：MySQL 客户端（系统安装 或 vcpkg 的 libmysql 端口）
-#       Utils（vcpkg 独立组件，目标 Utils::Utils）
-# 在根目录先查找一次：导入目标在父目录创建后，子目录（component / tests /
-# source）都能直接引用；交付目录打包时也复用这些变量。
+#       Utils（vcpkg 独立组件 jyoushitou-utils，目标 jyoushitou::Utils）
+#       SQLite / PostgreSQL 连接的依赖在 cmake/DbPoolLibrary.cmake 内按选项查找
+# 在根目录先查找一次：导入目标创建后，子目录（example / source）都能直接引用；
+# 交付目录打包时也复用这些变量。
 # ============================================================
 find_package(MySQLClient REQUIRED)
-find_package(Utils CONFIG REQUIRED)
+find_package(jyoushitou-utils CONFIG REQUIRED)
 
-message(STATUS "Utils 组件: ${Utils_VERSION}（目标 Utils::Utils）")
+message(STATUS "Utils 组件: jyoushitou-utils（目标 jyoushitou::Utils）")
 
 # ============================================================
-# dbpool 组件（含可选的 tests/）
+# dbpool 库目标、安装导出与扁平交付
+# 源码直接来自根目录 Common / MySQL / SQLite / PostgreSQL
+# ============================================================
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DbPoolLibrary.cmake")
+
+# ============================================================
+# 演示程序与测试（example/ 同时存放 dbpool_demo 和冒烟测试）
 # ============================================================
 if(DBPOOL_BUILD_TESTS)
     enable_testing()
 endif()
-add_subdirectory(component)
-
-# ============================================================
-# 独立可运行的演示程序（dbpool_demo.exe）
-# ============================================================
-if(DBPOOL_BUILD_EXAMPLE)
+if(DBPOOL_BUILD_EXAMPLE OR DBPOOL_BUILD_TESTS)
     add_subdirectory(example)
 endif()
 

@@ -7,5 +7,5 @@ Name: dbpool
 Description: MySQL 连接池组件（C++17，头文件 + 链接库）
 Version: @DBPOOL_VERSION@
 Libs: -L${libdir} -ldbpool
-Libs.private: -lpthread -lmysqlclient
+Libs.private: @DBPOOL_PC_PRIVATE_LIBS@
 Cflags: -I${includedir}

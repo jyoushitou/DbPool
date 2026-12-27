@@ -14,7 +14,7 @@
 # ============================================================================
 set(_local_source "${CURRENT_PORT_DIR}/../../..")
 
-if(EXISTS "${_local_source}/component/CMakeLists.txt")
+if(EXISTS "${_local_source}/Common/include/IConnection.h")
     # 覆盖端口调试：直接使用本仓库工作区
     set(SOURCE_PATH "${_local_source}")
     message(STATUS "dbpool: 使用本地源码目录 ${SOURCE_PATH}")

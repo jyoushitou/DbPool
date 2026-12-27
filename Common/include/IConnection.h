@@ -1,0 +1,63 @@
+/// @file        Common/include/IConnection.h
+/// @brief       通用数据库连接抽象：连接池只依赖这一层
+/// @author      jyoushitou
+/// @date        2026-12-27
+/// @copyright   Copyright (c) 2026
+
+#pragma once
+
+#include <chrono>
+#include <string>
+
+#include "QueryResult.h"
+
+namespace Sql
+{
+    /// @class       IConnection
+    /// @brief       通用连接基类
+    /// @details     保存连接池需要的公共元数据（临时连接标记、最后使用时间），并约定
+    ///              三个数据库后端都必须实现的 Ping / 执行 / 查询接口。
+    /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
+    class IConnection
+    {
+    public:
+        /// @brief      构造函数
+        /// @param[in]  tempConnect true 临时连接（可被监控线程空闲回收）；false 常驻连接
+        explicit IConnection(bool tempConnect);
+
+        virtual ~IConnection() = default;
+
+        IConnection(const IConnection&) = delete;
+        IConnection& operator=(const IConnection&) = delete;
+
+        /// @brief      检查连接是否仍可用
+        /// @return     true 正常；false 已断开或检测失败
+        /// @note       失败时后端应把自身状态置为未连接
+        virtual bool Ping() = 0;
+
+        /// @brief      执行不返回结果集的 SQL
+        /// @param[in]  sql 完整 SQL
+        /// @return     true 执行成功；false 未连接或执行失败
+        virtual bool QueryNoReturn(const std::string& sql) = 0;
+
+        /// @brief      执行 SQL 并返回通用结果
+        /// @param[in]  sql 完整 SQL
+        /// @return     通用查询结果；失败时 ok 为 false 且 error 有原因
+        virtual QueryResult Query(const std::string& sql) = 0;
+
+        /// @brief      获取连接类型
+        /// @return     true 临时连接；false 常驻连接
+        bool GetTempConnect() const noexcept;
+
+        /// @brief      获取距最后一次使用的秒数
+        /// @return     空闲秒数
+        long long GetLastSeconds() const noexcept;
+
+        /// @brief      刷新最后使用时间
+        void SetUpdateLastTime() noexcept;
+
+    protected:
+        bool TempConnect;                                      ///< 连接类型：true 临时连接
+        std::chrono::steady_clock::time_point LastUsedTime;     ///< 最后一次使用时间
+    };
+} // namespace Sql

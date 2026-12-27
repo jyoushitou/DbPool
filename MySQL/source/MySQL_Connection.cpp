@@ -6,18 +6,15 @@
 
 #include "MySQL_Connection.h"
 
-namespace Sql
+namespace Sql::MySQL
 {
     /// @brief      构造函数
     /// @param[in]  TempConnect true 临时连接；false 常驻连接
     /// @note       构造不发起网络连接，需再调用 Connect()
-    Connection::Connection(bool TempConnect)
+    Connection::Connection(bool TempConnect) : IConnection(TempConnect)
     {
 
-        Utils::Out::outMsg("开始初始化连接");
-
-        // 设置连接类型
-        this->TempConnect = TempConnect;
+        Utils::Out::Release::outMsg("开始初始化连接");
 
         // 初始化状态
         Connecting = false;
@@ -28,14 +25,14 @@ namespace Sql
         // 刷新使用时间
         SetUpdateLastTime();
 
-        Utils::Out::outMsg("初始化连接完成");
+        Utils::Out::Release::outMsg("初始化连接完成");
     }
 
     /// @brief      析构函数
     /// @details    关闭已建立的连接，异常在内部吞掉
     Connection::~Connection()
     {
-        Utils::Out::outMsg("开始析构");
+        Utils::Out::Release::outMsg("开始析构");
         try
         {
             // 直接关闭
@@ -43,7 +40,7 @@ namespace Sql
         }
         catch (...)
         {
-            Utils::Out::outErr("有错误，析构失败");
+            Utils::Out::Release::outErr("有错误，析构失败");
         }
     }
 
@@ -59,25 +56,25 @@ namespace Sql
     bool Connection::Connect(const std::string ip, const unsigned int port, const std::string user,
                              const std::string password, const std::string db, const unsigned int TimeOut)
     {
-        Utils::Out::outMsg("检查是否已有连接");
+        Utils::Out::Release::outMsg("检查是否已有连接");
 
         // 判断是否连接
         if (Connecting)
         {
-            Utils::Out::outMsg("已有连接，关闭连接后再创建新连接");
+            Utils::Out::Release::outMsg("已有连接，关闭连接后再创建新连接");
 
             // 关闭连接
             DisConnect();
         }
 
-        Utils::Out::outMsg("开始连接");
+        Utils::Out::Release::outMsg("开始连接");
 
         // 初始化句柄
         conn = mysql_init(nullptr);
 
         if (!conn)
         {
-            Utils::Out::outErr("MySQL连接失败请重连");
+            Utils::Out::Release::outErr("MySQL连接失败请重连");
             return false;
         }
 
@@ -92,18 +89,18 @@ namespace Sql
         if (!mysql_real_connect(conn, ip.c_str(), user.c_str(), password.c_str(), db.c_str(), port, nullptr, 0))
         {
             // 连接失败的处理
-            Utils::Out::outErr("遇到错误：" + std::string(mysql_error(conn)));
+            Utils::Out::Release::outErr("遇到错误：" + std::string(mysql_error(conn)));
             // 关闭连接
             mysql_close(conn);
             // 指针置空
             conn = nullptr;
 
-            Utils::Out::outMsg("取消连接");
+            Utils::Out::Release::outMsg("取消连接");
 
             return false;
         }
 
-        Utils::Out::outMsg("连接到MySQL");
+        Utils::Out::Release::outMsg("连接到MySQL");
 
         // 设置字符串返回值
         mysql_set_character_set(conn, "utf8mb4");
@@ -122,20 +119,20 @@ namespace Sql
     /// @return     固定返回 true
     bool Connection::DisConnect()
     {
-        Utils::Out::outMsg("检查是否有连接");
+        Utils::Out::Release::outMsg("检查是否有连接");
 
         if (conn)
         {
-            Utils::Out::outMsg("有连接，关闭连接");
+            Utils::Out::Release::outMsg("有连接，关闭连接");
             // 关闭MySQL连接
             mysql_close(conn);
             // 重置conn
             conn = nullptr;
-            Utils::Out::outMsg("关闭连接成功");
+            Utils::Out::Release::outMsg("关闭连接成功");
         }
         else
         {
-            Utils::Out::outMsg("没有连接");
+            Utils::Out::Release::outMsg("没有连接");
         }
         // 更新状态
         Connecting = false;
@@ -146,26 +143,26 @@ namespace Sql
     /// @brief      执行无返回结果的语句
     /// @param[in]  sql 完整 SQL
     /// @return     true 执行成功；false 未连接或执行失败
-    bool Connection::QueryNoReturn(const std::string sql)
+    bool Connection::QueryNoReturn(const std::string& sql)
     {
-        Utils::Out::outMsg("校验是否有连接");
+        Utils::Out::Release::outMsg("校验是否有连接");
         // 判断是否连接
         if (!Connecting || !conn)
         {
-            Utils::Out::outErr("MySQL数据库未连接，请先连接");
+            Utils::Out::Release::outErr("MySQL数据库未连接，请先连接");
             return false;
         }
 
-        Utils::Out::outMsg("开始进行操作");
+        Utils::Out::Release::outMsg("开始进行操作");
 
         // sql传入数据库
         if (mysql_query(conn, sql.c_str()) != 0)
         {
-            Utils::Out::outErr(mysql_error(conn));
+            Utils::Out::Release::outErr(mysql_error(conn));
             return false;
         }
 
-        Utils::Out::outMsg("操作完成");
+        Utils::Out::Release::outMsg("操作完成");
 
         // 更新最后编辑时间
         SetUpdateLastTime();
@@ -179,19 +176,19 @@ namespace Sql
     /// @warning    结果集需调用方 mysql_free_result() 释放
     MYSQL_RES* Connection::QueryReturn(const std::string sql)
     {
-        Utils::Out::outMsg("校验是否有连接");
+        Utils::Out::Release::outMsg("校验是否有连接");
 
         // 判断是否连接
         if (!Connecting || !conn)
         {
-            Utils::Out::outErr("MySQL数据库未连接");
+            Utils::Out::Release::outErr("MySQL数据库未连接");
             return nullptr;
         }
 
         // sql传入数据库
         if (mysql_query(conn, sql.c_str()) != 0)
         {
-            Utils::Out::outErr(mysql_error(conn));
+            Utils::Out::Release::outErr(mysql_error(conn));
             return nullptr;
         }
 
@@ -204,11 +201,11 @@ namespace Sql
             // res无但是filed有
             if (mysql_field_count(conn) > 0)
             {
-                Utils::Out::outErr(mysql_error(conn));
+                Utils::Out::Release::outErr(mysql_error(conn));
                 return nullptr;
             }
 
-            Utils::Out::outErr("数据库无结果");
+            Utils::Out::Release::outErr("数据库无结果");
 
             return nullptr;
         }
@@ -217,6 +214,75 @@ namespace Sql
         SetUpdateLastTime();
 
         return res;
+    }
+
+    /// @brief      执行 SQL 并转换为通用结果集
+    QueryResult Connection::Query(const std::string& sql)
+    {
+        QueryResult result;
+
+        if (!Connecting || !conn)
+        {
+            result.error = "MySQL数据库未连接";
+            Utils::Out::Release::outErr(result.error);
+            return result;
+        }
+
+        if (mysql_query(conn, sql.c_str()) != 0)
+        {
+            result.error = mysql_error(conn);
+            Utils::Out::Release::outErr(result.error);
+            return result;
+        }
+
+        MYSQL_RES* res = mysql_store_result(conn);
+        if (!res)
+        {
+            if (mysql_field_count(conn) > 0)
+            {
+                result.error = mysql_error(conn);
+                Utils::Out::Release::outErr(result.error);
+                return result;
+            }
+
+            // 没有结果集的语句（INSERT/UPDATE/DDL 等）也算执行成功
+            SetUpdateLastTime();
+            result.ok = true;
+            return result;
+        }
+
+        const unsigned int fields = mysql_num_fields(res);
+        MYSQL_FIELD* fieldInfo = mysql_fetch_fields(res);
+        result.columns.reserve(fields);
+        for (unsigned int i = 0; i < fields; ++i)
+        {
+            result.columns.emplace_back(fieldInfo[i].name ? fieldInfo[i].name : "");
+        }
+
+        MYSQL_ROW row = nullptr;
+        while ((row = mysql_fetch_row(res)) != nullptr)
+        {
+            unsigned long* lengths = mysql_fetch_lengths(res);
+            QueryRow out;
+            out.reserve(fields);
+            for (unsigned int i = 0; i < fields; ++i)
+            {
+                if (row[i] == nullptr)
+                {
+                    out.emplace_back(std::nullopt);
+                }
+                else
+                {
+                    out.emplace_back(std::string(row[i], lengths ? lengths[i] : 0));
+                }
+            }
+            result.rows.push_back(std::move(out));
+        }
+
+        mysql_free_result(res);
+        SetUpdateLastTime();
+        result.ok = true;
+        return result;
     }
 
     /// @brief      检查连接是否可用
@@ -233,7 +299,7 @@ namespace Sql
         // 发送ping指令给MySQL
         if (mysql_ping(conn) != 0)
         {
-            Utils::Out::outErr(mysql_error(conn));
+            Utils::Out::Release::outErr(mysql_error(conn));
 
             // 更新连接状态
             Connecting = false;
@@ -250,28 +316,6 @@ namespace Sql
     MYSQL* Connection::GetConn()
     {
         return conn;
-    }
-
-    /// @brief      获取距最后一次使用的秒数
-    /// @return     空闲秒数
-    long long Connection::GetLastSeconds()
-    {
-        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - LastUsedTime)
-            .count();
-    }
-
-    /// @brief      获取连接类型
-    /// @return     true 临时连接；false 常驻连接
-    bool Connection::GetTempConnect()
-    {
-        return TempConnect;
-    }
-
-    /// @brief      刷新最后使用时间
-    /// @details    每次成功执行语句或归还连接时调用
-    void Connection::SetUpdateLastTime()
-    {
-        LastUsedTime = std::chrono::steady_clock::now();
     }
 
     /// @brief      全表查询
@@ -348,4 +392,4 @@ namespace Sql
         std::string sql = "delete from " + table + " where " + where;
         return QueryNoReturn(sql);
     }
-} // namespace Sql
+} // namespace Sql::MySQL

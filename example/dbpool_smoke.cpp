@@ -1,0 +1,98 @@
+/// @file        dbpool_smoke.cpp
+/// @brief       DbPool 通用连接池冒烟测试：使用 :memory: SQLite 连接验证池化流程
+/// @author      jyoushitou
+/// @date        2026-12-27
+/// @copyright   Copyright (c) 2026
+
+#include "DbPool.h"
+#include "SQLite_Connection.h"
+
+#include <cstdio>
+
+namespace
+{
+    Sql::IConnection* CreateMemorySQLite(bool tempConnect)
+    {
+        Sql::SQLite::Config config;
+        config.path = ":memory:";
+        auto* conn = new Sql::SQLite::Connection(tempConnect);
+        if (!conn->Connect(config))
+        {
+            delete conn;
+            return nullptr;
+        }
+        return conn;
+    }
+
+    int Fail(const char* what)
+    {
+        std::printf("dbpool smoke test FAILED: %s\n", what);
+        return 1;
+    }
+} // namespace
+
+int main()
+{
+    Sql::DbPool::Config config;
+    config.initSize = 1;
+    config.maxSize = 1;
+    config.idleTimeoutSeconds = 60;
+    config.waitQueueMax = 4;
+
+    Sql::DbPool pool;
+    if (!pool.init(config, CreateMemorySQLite))
+    {
+        return Fail("DbPool::init() failed");
+    }
+
+    Sql::IConnection* conn = pool.GetConnection();
+    if (conn == nullptr)
+    {
+        return Fail("DbPool::GetConnection() returned null");
+    }
+
+    if (!conn->QueryNoReturn("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);") ||
+        !conn->QueryNoReturn("INSERT INTO t (v) VALUES ('pool');"))
+    {
+        return Fail("SQL through pooled connection failed");
+    }
+
+    Sql::QueryResult result = conn->Query("SELECT v FROM t;");
+    if (!result.ok || result.rows.size() != 1 || !result.rows[0][0].has_value() ||
+        *result.rows[0][0] != "pool")
+    {
+        return Fail("query through pooled connection returned unexpected result");
+    }
+
+    pool.ReConnection(conn);
+
+    bool delivered = false;
+    const bool accepted = pool.WaitForConnection(
+        [&pool, &delivered](Sql::IConnection* leased)
+        {
+            if (leased == nullptr)
+            {
+                return;
+            }
+            Sql::QueryResult count = leased->Query("SELECT COUNT(*) FROM t;");
+            delivered = count.ok && count.rows.size() == 1 && count.rows[0][0].has_value() &&
+                        *count.rows[0][0] == "1";
+            pool.ReConnection(leased);
+        });
+
+    if (!accepted || !delivered)
+    {
+        return Fail("WaitForConnection() did not immediately hand over the idle connection");
+    }
+    if (pool.WaitQueueSize() != 0)
+    {
+        return Fail("wait queue should be empty after immediate delivery");
+    }
+    if (!pool.shutdown())
+    {
+        return Fail("DbPool::shutdown() failed");
+    }
+
+    std::printf("dbpool generic pool smoke test passed\n");
+    return 0;
+}

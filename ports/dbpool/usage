@@ -5,8 +5,13 @@ dbpool 提供 CMake 目标，使用方式：
 
 头文件：
 
-    #include "MySQL_Pool.h"        // 连接池
-    #include "MySQL_Connection.h"  // 单条连接
+    #include "IConnection.h"          // 通用单连接接口
+    #include "QueryResult.h"          // 通用查询结果
+    #include "DbPool.h"               // 通用连接池
+    #include "MySQL_Connection.h"     // MySQL 单连接
+    #include "MySQL_Pool.h"           // 原有 MySQL 连接池
+    #include "SQLite_Connection.h"    // SQLite 单连接
+    #include "PostgreSQL_Connection.h" // PostgreSQL 单连接
 
-注意：dbpool 的头文件会 #include <mysql.h>，链接 dbpool::dbpool 时
-      MySQL 客户端（libmysql）会通过接口依赖自动带上。
+注意：链接 dbpool::dbpool 时，各后端用到的客户端库
+      （MySQLClient、unofficial-sqlite3、PostgreSQL）会通过接口依赖自动带上。

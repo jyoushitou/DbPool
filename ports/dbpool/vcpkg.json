@@ -1,13 +1,15 @@
 {
   "name": "dbpool",
   "version": "1.0.0",
-  "description": "MySQL 连接池组件（C++17）：连接池管理 + 单连接封装，安装头文件与 CMake 包",
+  "description": "多数据库连接池组件（C++17）：通用连接池层 + MySQL / SQLite / PostgreSQL 连接后端",
   "homepage": "https://github.com/jyoushitou/cpp_MySQL",
   "license": "MIT",
   "supports": "!uwp",
   "dependencies": [
-    "utils",
+    "jyoushitou-utils",
     "libmysql",
+    "sqlite3",
+    "libpq",
     {
       "name": "vcpkg-cmake",
       "host": true
