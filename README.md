@@ -353,6 +353,10 @@ DDL（CREATE / ALTER / DROP 等完整语句）通过 `ExecuteDDL(sql)` 执行。
 可用 `SetDDLEnabled(false)` 禁用、`IsDDLEnabled()` 查询状态；禁用后 `ExecuteDDL` 返回 false，
 但不会限制 `QueryNoReturn` 直接执行任意 SQL。
 
+`Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
+禁用时会返回 `ok=false` 且不执行 SQL。该开关只作用于 `Query()`，不影响 `QueryNoReturn`、DML / DDL 辅助接口
+以及各适配组件自有的原生查询接口。
+
 ### 通用连接池用法
 
 `Sql::DbPool` 不绑定具体数据库。通过 `init(config, factory)` 传入连接工厂即可接入任意适配组件的连接，

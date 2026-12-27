@@ -75,9 +75,6 @@ namespace Sql::MySQL
         /// @brief      执行无返回结果的语句
         bool QueryNoReturn(const std::string& sql) override;
 
-        /// @brief      执行 SQL 并把结果集转换为通用 QueryResult
-        QueryResult Query(const std::string& sql) override;
-
         // === 查询（MySQL 原生结果集） ===
 
         MYSQL_RES* Select(const std::string& row, const std::string& tables);
@@ -95,6 +92,10 @@ namespace Sql::MySQL
         /// @return     结果集；未连接、执行失败或无结果时返回 nullptr
         /// @warning    结果集需调用方 mysql_free_result() 释放
         MYSQL_RES* QueryReturn(const std::string sql);
+
+    protected:
+        /// @brief 执行后端原始查询（由基类 Query() 统一做开关检查）
+        QueryResult QueryImpl(const std::string& sql) override;
 
     private:
         Connection(const Connection&) = delete;

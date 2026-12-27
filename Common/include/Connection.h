@@ -56,7 +56,14 @@ namespace Sql
         /// @brief      执行 SQL 并返回通用结果
         /// @param[in]  sql 完整 SQL
         /// @return     通用查询结果；失败时 ok 为 false 且 error 有原因
-        virtual QueryResult Query(const std::string& sql) = 0;
+        QueryResult Query(const std::string& sql);
+
+        /// @brief      设置是否允许直接使用 Query(sql) 执行裸 SQL
+        /// @param[in]  enabled true 允许；false 禁止
+        void SetRawQueryEnabled(bool enabled) noexcept;
+
+        /// @brief      是否允许直接使用 Query(sql) 执行裸 SQL
+        bool IsRawQueryEnabled() const noexcept;
 
         /// @brief      插入一行数据
         /// @param[in]  table   表名
@@ -115,11 +122,15 @@ namespace Sql
         void SetUpdateLastTime() noexcept;
 
     protected:
+        /// @brief 各后端的原始查询实现（由基类 Query() 统一做开关检查）
+        virtual QueryResult QueryImpl(const std::string& sql) = 0;
+
         bool TempConnect;                                      ///< 连接类型：true 临时连接
         std::time_t LastUsedTime;                               ///< 最后一次使用时间（Utils::Time 时间戳）
         bool Connecting = false;                                ///< 是否已连接
 
     private:
         bool ddlEnabled_ = true;                                ///< 是否允许通过 ExecuteDDL 执行 DDL
+        bool rawQueryEnabled_ = true;                           ///< 是否允许直接使用 Query 执行裸 SQL
     };
 } // namespace Sql

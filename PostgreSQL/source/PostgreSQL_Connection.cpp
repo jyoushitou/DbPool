@@ -160,7 +160,7 @@ namespace Sql::PostgreSQL
         return result;
     }
 
-    QueryResult Connection::Query(const std::string& sql)
+    QueryResult Connection::QueryImpl(const std::string& sql)
     {
         QueryResult result;
 

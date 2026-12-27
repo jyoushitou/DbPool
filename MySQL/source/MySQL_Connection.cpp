@@ -224,7 +224,7 @@ namespace Sql::MySQL
     }
 
     /// @brief      执行 SQL 并转换为通用结果集
-    QueryResult Connection::Query(const std::string& sql)
+    QueryResult Connection::QueryImpl(const std::string& sql)
     {
         QueryResult result;
 

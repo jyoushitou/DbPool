@@ -25,6 +25,29 @@ namespace Sql
         return Connecting;
     }
 
+    QueryResult Connection::Query(const std::string& sql)
+    {
+        if (!rawQueryEnabled_)
+        {
+            QueryResult result;
+            result.error = "Query 已禁用：不允许直接执行裸 SQL";
+            Utils::Out::Release::outErr(result.error);
+            return result;
+        }
+
+        return QueryImpl(sql);
+    }
+
+    void Connection::SetRawQueryEnabled(bool enabled) noexcept
+    {
+        rawQueryEnabled_ = enabled;
+    }
+
+    bool Connection::IsRawQueryEnabled() const noexcept
+    {
+        return rawQueryEnabled_;
+    }
+
     bool Connection::Insert(const std::string& table, const std::string& columns, const std::string& values)
     {
         return QueryNoReturn("insert into " + table + " (" + columns + ") values (" + values + ");");

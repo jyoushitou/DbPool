@@ -50,9 +50,6 @@ namespace Sql::PostgreSQL
         /// @brief      执行不返回结果集的 SQL
         bool QueryNoReturn(const std::string& sql) override;
 
-        /// @brief      执行 SQL 并返回通用结果集
-        QueryResult Query(const std::string& sql) override;
-
         /// @brief      执行有返回结果的语句（libpq 原生结果）
         /// @return     PGresult*；失败或无结果集时返回 nullptr
         /// @warning    调用方必须 PQclear() 释放返回的结果
@@ -64,6 +61,10 @@ namespace Sql::PostgreSQL
 
         /// @brief      关闭连接（可重复调用）
         void DisConnect();
+
+    protected:
+        /// @brief 执行后端原始查询（由基类 Query() 统一做开关检查）
+        QueryResult QueryImpl(const std::string& sql) override;
 
     private:
         Connection(const Connection&) = delete;

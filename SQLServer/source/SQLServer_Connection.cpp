@@ -305,7 +305,7 @@ namespace Sql::SQLServer
         return true;
     }
 
-    QueryResult Connection::Query(const std::string& sql)
+    QueryResult Connection::QueryImpl(const std::string& sql)
     {
         QueryResult result;
 

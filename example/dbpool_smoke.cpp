@@ -95,6 +95,36 @@ int main()
         return Fail("DML helpers did not change dml_t as expected");
     }
 
+    if (!conn->IsRawQueryEnabled())
+    {
+        return Fail("raw Query interface should be enabled by default");
+    }
+    conn->SetRawQueryEnabled(false);
+    if (conn->IsRawQueryEnabled())
+    {
+        return Fail("raw Query disable switch failed");
+    }
+    Sql::QueryResult blocked = conn->Query("SELECT 1;");
+    if (blocked.ok || blocked.error.empty())
+    {
+        return Fail("disabled Query() should fail");
+    }
+    if (!conn->Insert("t", "v", "'raw-off'") || !conn->DeleteWhere("t", "v='raw-off'"))
+    {
+        return Fail("DML helpers should still work while raw Query is disabled");
+    }
+    conn->SetRawQueryEnabled(true);
+    if (!conn->IsRawQueryEnabled())
+    {
+        return Fail("raw Query re-enable failed");
+    }
+    Sql::QueryResult afterEnable = conn->Query("SELECT COUNT(*) FROM t;");
+    if (!afterEnable.ok || afterEnable.rows.size() != 1 || !afterEnable.rows[0][0].has_value() ||
+        *afterEnable.rows[0][0] != "1")
+    {
+        return Fail("Query() did not work after re-enabling");
+    }
+
     if (!conn->IsDDLEnabled())
     {
         return Fail("DDL interface should be enabled by default");
