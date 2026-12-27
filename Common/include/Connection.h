@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include <chrono>
+#include <ctime>
 #include <optional>
 #include <string>
 #include <vector>
@@ -70,6 +70,6 @@ namespace Sql
 
     protected:
         bool TempConnect;                                      ///< 连接类型：true 临时连接
-        std::chrono::steady_clock::time_point LastUsedTime;     ///< 最后一次使用时间
+        std::time_t LastUsedTime;                               ///< 最后一次使用时间（Utils::Time 时间戳）
     };
 } // namespace Sql

@@ -6,10 +6,12 @@
 
 #include "Connection.h"
 
+#include "Utils.h"
+
 namespace Sql
 {
     Connection::Connection(bool tempConnect)
-        : TempConnect(tempConnect), LastUsedTime(std::chrono::steady_clock::now())
+        : TempConnect(tempConnect), LastUsedTime(Utils::Time::nowTime())
     {
     }
 
@@ -20,13 +22,11 @@ namespace Sql
 
     long long Connection::GetLastSeconds() const noexcept
     {
-        return std::chrono::duration_cast<std::chrono::seconds>(
-                   std::chrono::steady_clock::now() - LastUsedTime)
-            .count();
+        return static_cast<long long>(Utils::Time::computeTime(LastUsedTime));
     }
 
     void Connection::SetUpdateLastTime() noexcept
     {
-        LastUsedTime = std::chrono::steady_clock::now();
+        LastUsedTime = Utils::Time::nowTime();
     }
 } // namespace Sql
