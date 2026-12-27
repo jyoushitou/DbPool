@@ -50,9 +50,6 @@ namespace Sql::SQLite
         /// @warning    调用方不得自行 sqlite3_close()，所有权仍属于本对象
         sqlite3* GetConn() const noexcept;
 
-        /// @brief      是否已连接到数据库
-        bool IsConnected() const noexcept;
-
         /// @brief      最近一次语句影响的行数
         long long Changes() const noexcept;
 
@@ -67,6 +64,5 @@ namespace Sql::SQLite
         Connection& operator=(const Connection&) = delete;
 
         sqlite3* db = nullptr; ///< 底层 SQLite 句柄
-        bool connecting = false; ///< 是否已连接
     };
 } // namespace Sql::SQLite

@@ -104,6 +104,9 @@ namespace Sql
         /// @return     true 临时连接；false 常驻连接
         bool GetTempConnect() const noexcept;
 
+        /// @brief      是否已连接到数据库
+        bool IsConnected() const noexcept;
+
         /// @brief      获取距最后一次使用的秒数
         /// @return     空闲秒数
         long long GetLastSeconds() const noexcept;
@@ -114,6 +117,7 @@ namespace Sql
     protected:
         bool TempConnect;                                      ///< 连接类型：true 临时连接
         std::time_t LastUsedTime;                               ///< 最后一次使用时间（Utils::Time 时间戳）
+        bool Connecting = false;                                ///< 是否已连接
 
     private:
         bool ddlEnabled_ = true;                                ///< 是否允许通过 ExecuteDDL 执行 DDL

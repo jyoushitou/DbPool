@@ -227,7 +227,7 @@ namespace Sql::SQLServer
 
         env = newEnv;
         dbc = newDbc;
-        connecting = true;
+        Connecting = true;
         SetUpdateLastTime();
         return true;
     }
@@ -245,12 +245,12 @@ namespace Sql::SQLServer
             SQLFreeHandle(SQL_HANDLE_ENV, env);
             env = SQL_NULL_HENV;
         }
-        connecting = false;
+        Connecting = false;
     }
 
     bool Connection::Ping()
     {
-        if (!connecting || dbc == SQL_NULL_HDBC)
+        if (!Connecting || dbc == SQL_NULL_HDBC)
         {
             return false;
         }
@@ -260,7 +260,7 @@ namespace Sql::SQLServer
         if (!SQL_SUCCEEDED(rc))
         {
             Utils::Out::Release::outErr("SQL Server Ping 失败：" + DiagText(SQL_HANDLE_DBC, dbc));
-            connecting = false;
+            Connecting = false;
             return false;
         }
 
@@ -269,7 +269,7 @@ namespace Sql::SQLServer
         if (!ok)
         {
             Utils::Out::Release::outErr("SQL Server Ping 失败：" + DiagText(SQL_HANDLE_STMT, stmt));
-            connecting = false;
+            Connecting = false;
         }
 
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
@@ -278,7 +278,7 @@ namespace Sql::SQLServer
 
     bool Connection::QueryNoReturn(const std::string& sql)
     {
-        if (!connecting || dbc == SQL_NULL_HDBC)
+        if (!Connecting || dbc == SQL_NULL_HDBC)
         {
             Utils::Out::Release::outErr("SQL Server 数据库未连接，请先连接");
             return false;
@@ -309,7 +309,7 @@ namespace Sql::SQLServer
     {
         QueryResult result;
 
-        if (!connecting || dbc == SQL_NULL_HDBC)
+        if (!Connecting || dbc == SQL_NULL_HDBC)
         {
             result.error = "SQL Server 数据库未连接";
             Utils::Out::Release::outErr(result.error);
@@ -456,8 +456,4 @@ namespace Sql::SQLServer
         return dbc;
     }
 
-    bool Connection::IsConnected() const noexcept
-    {
-        return connecting && dbc != SQL_NULL_HDBC;
-    }
 } // namespace Sql::SQLServer

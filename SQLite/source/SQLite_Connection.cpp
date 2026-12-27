@@ -50,13 +50,13 @@ namespace Sql::SQLite
                 sqlite3_free(errorMessage);
                 sqlite3_close_v2(db);
                 db = nullptr;
-                connecting = false;
+                Connecting = false;
                 return false;
             }
             sqlite3_free(errorMessage);
         }
 
-        connecting = true;
+        Connecting = true;
         SetUpdateLastTime();
         return true;
     }
@@ -68,12 +68,12 @@ namespace Sql::SQLite
             sqlite3_close_v2(db);
             db = nullptr;
         }
-        connecting = false;
+        Connecting = false;
     }
 
     bool Connection::Ping()
     {
-        if (db == nullptr || !connecting)
+        if (db == nullptr || !Connecting)
         {
             return false;
         }
@@ -85,7 +85,7 @@ namespace Sql::SQLite
             Utils::Out::Release::outErr("SQLite Ping 失败：" +
                                         std::string(errorMessage != nullptr ? errorMessage : sqlite3_errmsg(db)));
             sqlite3_free(errorMessage);
-            connecting = false;
+            Connecting = false;
             return false;
         }
 
@@ -95,7 +95,7 @@ namespace Sql::SQLite
 
     bool Connection::QueryNoReturn(const std::string& sql)
     {
-        if (db == nullptr || !connecting)
+        if (db == nullptr || !Connecting)
         {
             Utils::Out::Release::outErr("SQLite 数据库未连接，请先连接");
             return false;
@@ -120,7 +120,7 @@ namespace Sql::SQLite
     {
         QueryResult result;
 
-        if (db == nullptr || !connecting)
+        if (db == nullptr || !Connecting)
         {
             result.error = "SQLite 数据库未连接";
             Utils::Out::Release::outErr(result.error);
@@ -195,11 +195,6 @@ namespace Sql::SQLite
     sqlite3* Connection::GetConn() const noexcept
     {
         return db;
-    }
-
-    bool Connection::IsConnected() const noexcept
-    {
-        return db != nullptr && connecting;
     }
 
     long long Connection::Changes() const noexcept

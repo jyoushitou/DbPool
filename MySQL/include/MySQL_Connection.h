@@ -60,11 +60,7 @@ namespace Sql::MySQL
                      const std::string db, const unsigned int TimeOut);
 
         /// @brief      使用 Config 连接 MySQL
-        bool Connect(const Config& config)
-        {
-            return Connect(config.host, config.port, config.user, config.password, config.database,
-                           config.connectTimeoutSeconds);
-        }
+        bool Connect(const Config& config);
 
         /// @brief      检查连接是否可用
         bool Ping() override;
@@ -108,7 +104,6 @@ namespace Sql::MySQL
         bool DisConnect();
 
         MYSQL* conn = nullptr;    ///< 底层 MySQL 句柄
-        bool Connecting = false;  ///< 是否已连接
     };
 } // namespace Sql::MySQL
 

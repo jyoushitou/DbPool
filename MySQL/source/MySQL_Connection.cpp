@@ -114,6 +114,13 @@ namespace Sql::MySQL
         return true;
     }
 
+    /// @brief      使用 Config 连接 MySQL
+    bool Connection::Connect(const Config& config)
+    {
+        return Connect(config.host, config.port, config.user, config.password, config.database,
+                       config.connectTimeoutSeconds);
+    }
+
     /// @brief      断开连接
     /// @details    关闭句柄并清空状态，可重复调用
     /// @return     固定返回 true

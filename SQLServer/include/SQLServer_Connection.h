@@ -76,9 +76,6 @@ namespace Sql::SQLServer
         /// @warning    调用方不得自行 SQLDisconnect / SQLFreeHandle，所有权仍属于本对象
         SQLHDBC GetConn() const noexcept;
 
-        /// @brief      是否已连接到 SQL Server
-        bool IsConnected() const noexcept;
-
         /// @brief      关闭 ODBC 连接并释放句柄（可重复调用）
         void DisConnect();
 
@@ -88,6 +85,5 @@ namespace Sql::SQLServer
 
         SQLHENV env = SQL_NULL_HENV;   ///< ODBC 环境句柄
         SQLHDBC dbc = SQL_NULL_HDBC;   ///< ODBC 连接句柄
-        bool connecting = false;       ///< 是否已连接
     };
 } // namespace Sql::SQLServer

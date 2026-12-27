@@ -62,11 +62,11 @@ namespace Sql::PostgreSQL
                 PQfinish(conn);
                 conn = nullptr;
             }
-            connecting = false;
+            Connecting = false;
             return false;
         }
 
-        connecting = true;
+        Connecting = true;
         SetUpdateLastTime();
         return true;
     }
@@ -78,12 +78,12 @@ namespace Sql::PostgreSQL
             PQfinish(conn);
             conn = nullptr;
         }
-        connecting = false;
+        Connecting = false;
     }
 
     bool Connection::Ping()
     {
-        if (conn == nullptr || !connecting)
+        if (conn == nullptr || !Connecting)
         {
             return false;
         }
@@ -93,7 +93,7 @@ namespace Sql::PostgreSQL
         if (!ok)
         {
             Utils::Out::Release::outErr("PostgreSQL Ping 失败：" + ErrorText(result, conn));
-            connecting = false;
+            Connecting = false;
         }
         if (result != nullptr)
         {
@@ -104,7 +104,7 @@ namespace Sql::PostgreSQL
 
     bool Connection::QueryNoReturn(const std::string& sql)
     {
-        if (conn == nullptr || !connecting)
+        if (conn == nullptr || !Connecting)
         {
             Utils::Out::Release::outErr("PostgreSQL 数据库未连接，请先连接");
             return false;
@@ -132,7 +132,7 @@ namespace Sql::PostgreSQL
 
     PGresult* Connection::QueryReturn(const std::string& sql)
     {
-        if (conn == nullptr || !connecting)
+        if (conn == nullptr || !Connecting)
         {
             Utils::Out::Release::outErr("PostgreSQL 数据库未连接");
             return nullptr;
@@ -164,7 +164,7 @@ namespace Sql::PostgreSQL
     {
         QueryResult result;
 
-        if (conn == nullptr || !connecting)
+        if (conn == nullptr || !Connecting)
         {
             result.error = "PostgreSQL 数据库未连接";
             Utils::Out::Release::outErr(result.error);
@@ -236,8 +236,4 @@ namespace Sql::PostgreSQL
         return conn;
     }
 
-    bool Connection::IsConnected() const noexcept
-    {
-        return conn != nullptr && connecting;
-    }
 } // namespace Sql::PostgreSQL

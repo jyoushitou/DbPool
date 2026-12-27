@@ -20,6 +20,11 @@ namespace Sql
         return TempConnect;
     }
 
+    bool Connection::IsConnected() const noexcept
+    {
+        return Connecting;
+    }
+
     bool Connection::Insert(const std::string& table, const std::string& columns, const std::string& values)
     {
         return QueryNoReturn("insert into " + table + " (" + columns + ") values (" + values + ");");

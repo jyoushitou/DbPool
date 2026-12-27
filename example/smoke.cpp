@@ -39,6 +39,10 @@ int main()
         {
             return Fail("new Connection should not own a handle");
         }
+        if (conn.IsConnected())
+        {
+            return Fail("new Connection should not be connected");
+        }
         if (!conn.GetTempConnect())
         {
             return Fail("TempConnect flag not preserved");

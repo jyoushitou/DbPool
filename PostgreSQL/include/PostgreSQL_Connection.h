@@ -62,9 +62,6 @@ namespace Sql::PostgreSQL
         /// @warning    调用方不得自行 PQfinish()，所有权仍属于本对象
         PGconn* GetConn() const noexcept;
 
-        /// @brief      是否已连接到数据库
-        bool IsConnected() const noexcept;
-
         /// @brief      关闭连接（可重复调用）
         void DisConnect();
 
@@ -73,6 +70,5 @@ namespace Sql::PostgreSQL
         Connection& operator=(const Connection&) = delete;
 
         PGconn* conn = nullptr; ///< 底层 libpq 连接句柄
-        bool connecting = false; ///< 是否已连接
     };
 } // namespace Sql::PostgreSQL
