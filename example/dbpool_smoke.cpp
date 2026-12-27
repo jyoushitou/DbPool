@@ -33,6 +33,21 @@ namespace
 
 int main()
 {
+    Sql::ConnectionConfig connectionConfig;
+    if (connectionConfig.host != "127.0.0.1" || connectionConfig.port != 0)
+    {
+        return Fail("unexpected ConnectionConfig defaults");
+    }
+    connectionConfig.host = "127.0.0.1";
+    connectionConfig.port = 3306;
+    connectionConfig.user = "root";
+    connectionConfig.password = "secret";
+    if (connectionConfig.host != "127.0.0.1" || connectionConfig.port != 3306 ||
+        connectionConfig.user != "root" || connectionConfig.password != "secret")
+    {
+        return Fail("ConnectionConfig fields were not preserved");
+    }
+
     Sql::DbPoolConfig config;
     config.initSize = 1;
     config.maxSize = 1;

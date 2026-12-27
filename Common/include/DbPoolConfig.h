@@ -1,5 +1,5 @@
 /// @file        Common/include/DbPoolConfig.h
-/// @brief       通用数据库连接池配置
+/// @brief       数据库连接配置与连接池配置
 /// @author      jyoushitou
 /// @date        2026-12-27
 /// @copyright   Copyright (c) 2026
@@ -7,10 +7,18 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 
 namespace Sql
 {
-    
+    /// @brief 保存数据库地址、端口、账号和密码
+    struct ConnectionConfig
+    {
+        std::string host = "127.0.0.1";   ///< 服务器地址（主机名或 IP）
+        unsigned short port = 0;          ///< 服务器端口；0 表示由适配组件使用默认端口
+        std::string user;                 ///< 账号
+        std::string password;             ///< 密码
+    };
 
     /// @brief 通用连接池配置
     struct DbPoolConfig

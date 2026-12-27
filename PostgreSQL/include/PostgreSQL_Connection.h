@@ -12,7 +12,6 @@
 
 #include "Utils.h"
 #include "Connection.h"
-#include "QueryResult.h"
 
 namespace Sql::PostgreSQL
 {

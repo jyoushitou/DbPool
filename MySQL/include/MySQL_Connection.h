@@ -22,7 +22,6 @@
 // 统一日志 / IO 组件（vcpkg 包 jyoushitou-utils，导入目标 jyoushitou::Utils）
 #include "Utils.h"
 #include "Connection.h"
-#include "QueryResult.h"
 
 namespace Sql::MySQL
 {
