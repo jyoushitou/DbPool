@@ -16,13 +16,13 @@
 
 ## 📖 概述
 
-DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封装**和一个以 `IConnection` 为抽象、
+DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封装**和一个以 `Connection` 为抽象、
 通过连接工厂接入具体后端的**通用连接池 `DbPool`**，只对数据库官方 C API 做薄封装：
 
-- **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `IConnection` / `QueryResult`，不依赖任何
+- **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `Connection` / `QueryResult`，不依赖任何
   数据库客户端；`dbpool-mysql`、`dbpool-sqlite`、`dbpool-postgresql`、`dbpool-sqlserver`
   各自是独立的 CMake 组件与链接目标，只依赖对应数据库的客户端库。
-- **通用层**（[Common/include](Common/include)）：`Sql::IConnection` 约定
+- **通用层**（[Common/include](Common/include)）：`Sql::Connection` 约定
   `Ping / QueryNoReturn / Query` 以及临时连接标记、最后使用时间；`Sql::QueryResult` 提供
   与数据库无关的 `columns + rows` 结果。
 - **单连接封装**（根目录 `MySQL/`、`SQLite/`、`PostgreSQL/`、`SQLServer/`）：分别提供
@@ -33,14 +33,15 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   等待队列、空闲回收与 Ping 失败重建；`init(config, factory)` 的连接工厂用来创建各后端 `Connection`。
 - **RPC 微服务**（`source/`）：使用 `Sql::DbPool` 创建连接池，通过 MySQL 适配组件提供连接，经 TCP + Protobuf 提供服务。
 
-> 旧名字 `Sql::Connection` 是 `Sql::MySQL::Connection` 的 `using` 别名。
+> `Sql::Connection` 是通用单连接基类；各数据库的连接类型为 `Sql::MySQL::Connection`、
+> `Sql::SQLite::Connection`、`Sql::PostgreSQL::Connection`、`Sql::SQLServer::Connection`。
 
 ---
 
 ## 🏗️ 架构设计
 
 ```
-                    Sql::IConnection / Sql::QueryResult
+                    Sql::Connection / Sql::QueryResult
                          （Common/include 通用单连接层）
              ┌──────────────────────┼─────────────────────────┐
              ▼                      ▼                         ▼
@@ -57,10 +58,10 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 
 ## ✨ 功能特性
 
-- 🗄️ **通用连接池 DbPool** — 以 `IConnection` 和连接工厂为接口，完成预创建、等待队列限流、空闲回收与 Ping 失败重建
+- 🗄️ **通用连接池 DbPool** — 以 `Connection` 和连接工厂为接口，完成预创建、等待队列限流、空闲回收与 Ping 失败重建
 - 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
-- 🔌 **通用单连接接口** — `IConnection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
+- 🔌 **通用单连接接口** — `Connection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
 - 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（列名、行、NULL、错误信息）
 - 🧵 **线程池并发执行** — RPC 微服务可配置线程数，业务任务异步并发执行
 - 🔐 **配置中心接入** — 由配置中心（ServiceID=4）下发 MySQL 连接参数，支持热更新配置
@@ -75,9 +76,9 @@ DbPool/
 ├── CMakeLists.txt                     # 顶层工程
 ├── Common/                            # ★ 通用层
 │   ├── include/
-│   │   ├── IConnection.h              # 连接抽象与公共元数据
+│   │   ├── Connection.h              # 连接抽象与公共元数据
 │   │   └── QueryResult.h              # 通用查询结果
-│   └── source/IConnection.cpp         # 公共元数据实现
+│   └── source/Connection.cpp         # 公共元数据实现
 ├── MySQL/                             # ★ MySQL 单连接（适配组件）
 │   ├── include/                       # MySQL_Connection.h
 │   └── source/                        # MySQL_Connection.cpp
@@ -92,7 +93,7 @@ DbPool/
 │   └── source/                        # SQLServer_Connection.cpp
 ├── example/                           # 演示程序与测试（dbpool_demo / dbpool_smoke / sqlite_smoke / postgresql_smoke / sqlserver_smoke / dbpool_pool_smoke）
 ├── cmake/                             # DbPoolLibrary.cmake / 查找模块 / 1+n 组件配置模板
-├── ports/dbpool/                      # vcpkg 覆盖端口（features: mysql/sqlite/postgresql/sqlserver）
+├── ports/jyoushitou-dbpool/           # vcpkg 覆盖端口（features: mysql/sqlite/postgresql/sqlserver）
 ├── source/                            # MySQL RPC 微服务（可选目标）
 │   ├── main.cpp                       # 服务入口（默认端口 60908）
 │   ├── include/SQLWork.h              # RPC 业务声明
@@ -165,10 +166,10 @@ vcpkg install libmysql:x64-windows
 # 其他适配按需：sqlite3 / libpq；SQL Server 使用系统 ODBC SDK
 
 # 或者直接安装本仓库端口，用 features 选择需要的适配组件：
-vcpkg install "dbpool[mysql]:x64-windows" ^
+vcpkg install "jyoushitou-dbpool[mysql]:x64-windows" ^
   --overlay-ports=<本仓库>/ports ^
   --overlay-ports=<Utils仓库>/ports
-# 组合示例：dbpool[mysql,sqlite]、dbpool[postgresql]、dbpool[sqlserver]
+# 组合示例：jyoushitou-dbpool[mysql,sqlite]、jyoushitou-dbpool[postgresql]、jyoushitou-dbpool[sqlserver]
 
 # 需要构建 RPC 微服务时：
 vcpkg install jyoushitou-commonnet:x64-windows ^
@@ -232,7 +233,7 @@ cmake --install build --config Release --prefix D:/sdk/dbpool
 
 | 组件名 | CMake 目标 | 内容 | 额外依赖 |
 | ------ | ---------- | ---- | -------- |
-| `dbpool` | `dbpool::core` | 通用连接池 / `IConnection` / `QueryResult` | 仅 Utils、Threads |
+| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `QueryResult` | 仅 Utils、Threads |
 | `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 | MySQL 客户端 |
 | `dbpool-sqlite` | `dbpool::sqlite` | SQLite 单连接 | sqlite3 |
 | `dbpool-postgresql` | `dbpool::postgresql` | PostgreSQL 单连接 | libpq |
@@ -260,12 +261,13 @@ target_link_libraries(app PRIVATE dbpool::mysql)
 ### 方式二：vcpkg 覆盖端口
 
 ```bash
-vcpkg install "dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports --overlay-ports=<Utils仓库>/ports
+vcpkg install "jyoushitou-dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports --overlay-ports=<Utils仓库>/ports
 ```
 
-> `dbpool` 基础端口只安装核心连接池，不拉取任何数据库客户端；数据库适配通过 features 选择：
-> `mysql` / `sqlite` / `postgresql` / `sqlserver`（可组合，如 `dbpool[mysql,sqlite]`）。
-> 清单模式可写 `"dependencies": [{ "name": "dbpool", "features": ["mysql"] }]`。
+> vcpkg 强制端口名小写，因此端口名是 `jyoushitou-dbpool`；CMake 组件名仍为 `dbpool` / `dbpool-mysql` 等。
+> `jyoushitou-dbpool` 基础端口只安装核心连接池，不拉取任何数据库客户端；数据库适配通过 features 选择：
+> `mysql` / `sqlite` / `postgresql` / `sqlserver`（可组合，如 `jyoushitou-dbpool[mysql,sqlite]`）。
+> 清单模式可写 `"dependencies": [{ "name": "jyoushitou-dbpool", "features": ["mysql"] }]`。
 > 安装后分别 `find_package(dbpool CONFIG REQUIRED)` 与 `find_package(dbpool-mysql CONFIG REQUIRED)`
 > 即可使用 `dbpool::core` 与 `dbpool::mysql`；其他适配组件同理（`dbpool-sqlite` 等）。
 
@@ -307,7 +309,7 @@ if (pg.Connect(pgConfig))
     pg.DisConnect();
 }
 
-// MySQL 单连接：Sql::Connection 与 Sql::MySQL::Connection 是同一类型
+// MySQL 单连接
 Sql::MySQL::Config mysqlConfig;
 mysqlConfig.host = "127.0.0.1";
 mysqlConfig.user = "root";
@@ -361,7 +363,7 @@ poolConfig.idleTimeoutSeconds = 60;
 poolConfig.waitQueueMax = 100;
 
 Sql::DbPool pool;
-if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::IConnection*
+if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::Connection*
     {
         auto* conn = new Sql::MySQL::Connection(tempConnect);
         if (!conn->Connect(connectionConfig))
@@ -372,7 +374,7 @@ if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::IConnecti
         return conn;
     }))
 {
-    Sql::IConnection* conn = pool.GetConnection();
+    Sql::Connection* conn = pool.GetConnection();
     if (conn != nullptr)
     {
         Sql::QueryResult result = conn->Query("SELECT 1;");

@@ -11,7 +11,7 @@ namespace Sql::MySQL
     /// @brief      构造函数
     /// @param[in]  TempConnect true 临时连接；false 常驻连接
     /// @note       构造不发起网络连接，需再调用 Connect()
-    Connection::Connection(bool TempConnect) : IConnection(TempConnect)
+    Connection::Connection(bool TempConnect) : Sql::Connection(TempConnect)
     {
 
         Utils::Out::Release::outMsg("开始初始化连接");

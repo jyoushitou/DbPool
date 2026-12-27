@@ -11,7 +11,7 @@
 
 namespace Sql::SQLite
 {
-    Connection::Connection(bool TempConnect) : IConnection(TempConnect)
+    Connection::Connection(bool TempConnect) : Sql::Connection(TempConnect)
     {
     }
 

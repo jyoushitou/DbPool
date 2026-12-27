@@ -66,11 +66,11 @@ namespace Sql
             }
         }
 
-        std::vector<IConnection*> created;
+        std::vector<Connection*> created;
         created.reserve(static_cast<size_t>(config.initSize));
         for (int i = 0; i < config.initSize; ++i)
         {
-            IConnection* conn = factory(false);
+            Connection* conn = factory(false);
             if (!conn)
             {
                 Utils::Out::Release::outErr("创建连接失败，准备重试一次");
@@ -80,7 +80,7 @@ namespace Sql
             if (!conn)
             {
                 Utils::Out::Release::outErr("连接池初始化失败，清理已创建的连接");
-                for (IConnection* item : created)
+                for (Connection* item : created)
                 {
                     delete item;
                 }
@@ -94,7 +94,7 @@ namespace Sql
             std::lock_guard<std::mutex> lock(mutex_);
             factory_ = std::move(factory);
             config_ = config;
-            for (IConnection* conn : created)
+            for (Connection* conn : created)
             {
                 idleQueue_.push(conn);
                 ++connectionCount_;
@@ -107,20 +107,20 @@ namespace Sql
         return true;
     }
 
-    IConnection* DbPool::GetConnection()
+    Connection* DbPool::GetConnection()
     {
         std::unique_lock<std::mutex> lock(mutex_);
 
         if (!idleQueue_.empty())
         {
-            IConnection* conn = idleQueue_.front();
+            Connection* conn = idleQueue_.front();
             idleQueue_.pop();
             return conn;
         }
 
         if (factory_ && connectionCount_ < config_.maxSize)
         {
-            IConnection* conn = factory_(true);
+            Connection* conn = factory_(true);
             if (conn)
             {
                 ++connectionCount_;
@@ -131,7 +131,7 @@ namespace Sql
         return nullptr;
     }
 
-    void DbPool::ReConnection(IConnection* conn)
+    void DbPool::ReConnection(Connection* conn)
     {
         if (!conn)
         {
@@ -153,7 +153,7 @@ namespace Sql
                     --connectionCount_;
                 }
 
-                IConnection* replacement = factory_ ? factory_(tempConnect) : nullptr;
+                Connection* replacement = factory_ ? factory_(tempConnect) : nullptr;
                 if (!replacement)
                 {
                     Utils::Out::Release::outErr("归还的连接重连失败");
@@ -193,7 +193,7 @@ namespace Sql
             return false;
         }
 
-        IConnection* conn = nullptr;
+        Connection* conn = nullptr;
         {
             std::lock_guard<std::mutex> lock(mutex_);
 
@@ -282,7 +282,7 @@ namespace Sql
             const size_t count = idleQueue_.size();
             for (size_t i = 0; i < count; ++i)
             {
-                IConnection* conn = idleQueue_.front();
+                Connection* conn = idleQueue_.front();
                 idleQueue_.pop();
 
                 if (conn->GetTempConnect() && config_.idleTimeoutSeconds < conn->GetLastSeconds())

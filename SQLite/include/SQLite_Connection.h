@@ -11,7 +11,7 @@
 #include <sqlite3.h>
 
 #include "Utils.h"
-#include "IConnection.h"
+#include "Connection.h"
 #include "QueryResult.h"
 
 namespace Sql::SQLite
@@ -28,7 +28,7 @@ namespace Sql::SQLite
     /// @class       Connection
     /// @brief       单条 SQLite 连接
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
-    class Connection final : public IConnection
+    class Connection final : public Sql::Connection
     {
     public:
         explicit Connection(bool TempConnect);

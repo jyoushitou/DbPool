@@ -29,7 +29,7 @@
 namespace Sql
 {
     /// @brief RPC 服务的 MySQL 任务回调：入参是从通用连接池借出的 MySQL 连接
-    using MySQLTask = std::function<std::string(Connection*)>;
+    using MySQLTask = std::function<std::string(MySQL::Connection*)>;
 }
 
 //===变量===
@@ -110,7 +110,8 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
                const std::string& request_data);
 
 // 执行任务
-void RunTaskAndReply(Sql::MySQLTask task, Sql::Connection* conn, std::shared_ptr<Net::Server::Session> session,
+void RunTaskAndReply(Sql::MySQLTask task, Sql::MySQL::Connection* conn,
+                     std::shared_ptr<Net::Server::Session> session,
                      unsigned long long msg_id);
 // 停止工作
 void ShutDownMySQL();

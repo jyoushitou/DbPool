@@ -2,7 +2,7 @@
 # cmake/DbPoolLibrary.cmake —— 通用连接池核心 + 各数据库适配组件（1 + n）
 #
 # 库目标：
-#   dbpool_core          通用连接池 / IConnection / QueryResult（不依赖任何数据库客户端）
+#   dbpool_core          通用连接池 / Connection / QueryResult（不依赖任何数据库客户端）
 #   dbpool_mysql         MySQL 适配（DBPOOL_BUILD_MYSQL）
 #   dbpool_sqlite        SQLite 适配（DBPOOL_BUILD_SQLITE）
 #   dbpool_postgresql    PostgreSQL 适配（DBPOOL_BUILD_POSTGRESQL）
@@ -143,12 +143,12 @@ endfunction()
 # 1. 核心组件：连接池 + 通用连接接口，不依赖任何数据库客户端
 # ---------------------------------------------------------------------------
 set(DBPOOL_CORE_PUBLIC_HEADERS
-    "${DBPOOL_SOURCE_ROOT}/Common/include/IConnection.h"
+    "${DBPOOL_SOURCE_ROOT}/Common/include/Connection.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/QueryResult.h"
     "${DBPOOL_SOURCE_ROOT}/source/include/DbPool.h")
 
 add_library(dbpool_core ${_dbpool_library_type}
-    "${DBPOOL_SOURCE_ROOT}/Common/source/IConnection.cpp"
+    "${DBPOOL_SOURCE_ROOT}/Common/source/Connection.cpp"
     "${DBPOOL_SOURCE_ROOT}/source/body/DbPool.cpp"
     ${DBPOOL_CORE_PUBLIC_HEADERS})
 dbpool_configure_target(dbpool_core dbpool_core core)

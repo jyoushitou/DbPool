@@ -26,7 +26,7 @@ int main()
 {
     // 1) MySQL 单连接：不连库也能构造/析构，且状态正确
     {
-        Sql::Connection conn(true);
+        Sql::MySQL::Connection conn(true);
 
         if (conn.GetConn() != nullptr)
         {
@@ -53,7 +53,7 @@ int main()
         return Fail("wait queue should start empty");
     }
 
-    const bool accepted = pool.WaitForConnection([](Sql::IConnection*) {});
+    const bool accepted = pool.WaitForConnection([](Sql::Connection*) {});
     if (!accepted)
     {
         return Fail("WaitForConnection() rejected an empty queue request");

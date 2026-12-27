@@ -1,31 +1,31 @@
-/// @file        Common/source/IConnection.cpp
+/// @file        Common/source/Connection.cpp
 /// @brief       通用连接基类：连接池元数据实现
 /// @author      jyoushitou
 /// @date        2026-12-27
 /// @copyright   Copyright (c) 2026
 
-#include "IConnection.h"
+#include "Connection.h"
 
 namespace Sql
 {
-    IConnection::IConnection(bool tempConnect)
+    Connection::Connection(bool tempConnect)
         : TempConnect(tempConnect), LastUsedTime(std::chrono::steady_clock::now())
     {
     }
 
-    bool IConnection::GetTempConnect() const noexcept
+    bool Connection::GetTempConnect() const noexcept
     {
         return TempConnect;
     }
 
-    long long IConnection::GetLastSeconds() const noexcept
+    long long Connection::GetLastSeconds() const noexcept
     {
         return std::chrono::duration_cast<std::chrono::seconds>(
                    std::chrono::steady_clock::now() - LastUsedTime)
             .count();
     }
 
-    void IConnection::SetUpdateLastTime() noexcept
+    void Connection::SetUpdateLastTime() noexcept
     {
         LastUsedTime = std::chrono::steady_clock::now();
     }

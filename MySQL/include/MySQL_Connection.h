@@ -21,7 +21,7 @@
 
 // 统一日志 / IO 组件（vcpkg 包 jyoushitou-utils，导入目标 jyoushitou::Utils）
 #include "Utils.h"
-#include "IConnection.h"
+#include "Connection.h"
 #include "QueryResult.h"
 
 namespace Sql::MySQL
@@ -42,7 +42,7 @@ namespace Sql::MySQL
     /// @details     封装 MySQL C API：建连、断连、Ping、通用 Query 与常用增删改查
     /// @note        由 Sql::DbPool 通过连接工厂创建与保管，业务方通过连接池借出使用
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
-    class Connection : public IConnection
+    class Connection : public Sql::Connection
     {
     public:
         /// @brief      构造函数
@@ -73,7 +73,7 @@ namespace Sql::MySQL
         /// @warning    调用方不得自行 mysql_close()，所有权仍属于本对象
         MYSQL* GetConn();
 
-        // === 通用查询接口（IConnection） ===
+        // === 通用查询接口（Sql::Connection） ===
 
         /// @brief      执行无返回结果的语句
         bool QueryNoReturn(const std::string& sql) override;
@@ -126,5 +126,4 @@ namespace Sql::MySQL
 namespace Sql
 {
     using MySQLConfig = MySQL::Config;
-    using Connection = MySQL::Connection; ///< 兼容旧名字
 } // namespace Sql

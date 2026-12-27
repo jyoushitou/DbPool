@@ -1,4 +1,4 @@
-/// @file        Common/include/IConnection.h
+/// @file        Common/include/Connection.h
 /// @brief       通用数据库连接抽象：连接池只依赖这一层
 /// @author      jyoushitou
 /// @date        2026-12-27
@@ -13,22 +13,22 @@
 
 namespace Sql
 {
-    /// @class       IConnection
-    /// @brief       通用连接基类
+    /// @class       Connection
+    /// @brief       通用单连接基类（单连接对象的基类）
     /// @details     保存连接池需要的公共元数据（临时连接标记、最后使用时间），并约定
-    ///              三个数据库后端都必须实现的 Ping / 执行 / 查询接口。
+    ///              各数据库适配组件的 Connection 都必须实现的 Ping / 执行 / 查询接口。
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
-    class IConnection
+    class Connection
     {
     public:
         /// @brief      构造函数
         /// @param[in]  tempConnect true 临时连接（可被监控线程空闲回收）；false 常驻连接
-        explicit IConnection(bool tempConnect);
+        explicit Connection(bool tempConnect);
 
-        virtual ~IConnection() = default;
+        virtual ~Connection() = default;
 
-        IConnection(const IConnection&) = delete;
-        IConnection& operator=(const IConnection&) = delete;
+        Connection(const Connection&) = delete;
+        Connection& operator=(const Connection&) = delete;
 
         /// @brief      检查连接是否仍可用
         /// @return     true 正常；false 已断开或检测失败

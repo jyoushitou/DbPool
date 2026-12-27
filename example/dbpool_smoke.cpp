@@ -11,7 +11,7 @@
 
 namespace
 {
-    Sql::IConnection* CreateMemorySQLite(bool tempConnect)
+    Sql::Connection* CreateMemorySQLite(bool tempConnect)
     {
         Sql::SQLite::Config config;
         config.path = ":memory:";
@@ -45,7 +45,7 @@ int main()
         return Fail("DbPool::init() failed");
     }
 
-    Sql::IConnection* conn = pool.GetConnection();
+    Sql::Connection* conn = pool.GetConnection();
     if (conn == nullptr)
     {
         return Fail("DbPool::GetConnection() returned null");
@@ -68,7 +68,7 @@ int main()
 
     bool delivered = false;
     const bool accepted = pool.WaitForConnection(
-        [&pool, &delivered](Sql::IConnection* leased)
+        [&pool, &delivered](Sql::Connection* leased)
         {
             if (leased == nullptr)
             {

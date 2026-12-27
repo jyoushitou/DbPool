@@ -11,7 +11,7 @@
 #include <libpq-fe.h>
 
 #include "Utils.h"
-#include "IConnection.h"
+#include "Connection.h"
 #include "QueryResult.h"
 
 namespace Sql::PostgreSQL
@@ -32,7 +32,7 @@ namespace Sql::PostgreSQL
     /// @class       Connection
     /// @brief       单条 PostgreSQL 连接
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
-    class Connection final : public IConnection
+    class Connection final : public Sql::Connection
     {
     public:
         explicit Connection(bool TempConnect);

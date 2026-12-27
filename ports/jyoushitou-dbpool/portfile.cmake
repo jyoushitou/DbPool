@@ -1,7 +1,7 @@
 # ============================================================================
-# ports/dbpool/portfile.cmake —— dbpool 的 vcpkg 覆盖端口
+# ports/jyoushitou-dbpool/portfile.cmake —— jyoushitou-dbpool 的 vcpkg 覆盖端口
 #
-# dbpool 安装为 1 + n 个 CMake 组件：
+# jyoushitou-dbpool 安装为 1 + n 个 CMake 组件：
 #   · dbpool              核心连接池（永久安装，不依赖任何数据库客户端）
 #   · dbpool-mysql        feature: mysql
 #   · dbpool-sqlite       feature: sqlite
@@ -9,10 +9,10 @@
 #   · dbpool-sqlserver    feature: sqlserver
 #
 # 本地安装（可直接使用当前工作区源码，未提交也能装）：
-#   vcpkg install "dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports
+#   vcpkg install "jyoushitou-dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports --overlay-ports=<Utils仓库>/ports
 #
 # 其他工程引用：
-#   vcpkg.json  ->  "dependencies": [ { "name": "dbpool", "features": ["mysql"] } ]
+#   vcpkg.json  ->  "dependencies": [ { "name": "jyoushitou-dbpool", "features": ["mysql"] } ]
 #   CMakeLists  ->  find_package(dbpool CONFIG REQUIRED)
 #                   find_package(dbpool-mysql CONFIG REQUIRED)
 #                   target_link_libraries(app PRIVATE dbpool::mysql)
@@ -22,10 +22,10 @@
 # ============================================================================
 set(_local_source "${CURRENT_PORT_DIR}/../..")
 
-if(EXISTS "${_local_source}/Common/include/IConnection.h")
+if(EXISTS "${_local_source}/Common/include/Connection.h")
     # 覆盖端口调试：直接使用本仓库工作区
     set(SOURCE_PATH "${_local_source}")
-    message(STATUS "dbpool: 使用本地源码目录 ${SOURCE_PATH}")
+    message(STATUS "jyoushitou-dbpool: 使用本地源码目录 ${SOURCE_PATH}")
 else()
     vcpkg_from_git(
         OUT_SOURCE_PATH SOURCE_PATH
@@ -84,7 +84,8 @@ if(_dbpool_build_sqlserver)
 endif()
 
 # 核心组件配置：lib/cmake/dbpool -> share/dbpool；此时父目录下只剩它，fixup 会一并清理空的 lib/cmake
-vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/dbpool)
+# 注意：CMake 组件名仍是 dbpool，不能让它跟随 vcpkg 端口名 jyoushitou-dbpool
+vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/dbpool PACKAGE_NAME dbpool)
 
 vcpkg_copy_pdbs()
 

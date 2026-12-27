@@ -1,4 +1,5 @@
-dbpool 安装为“1 个通用连接池核心组件 + n 个数据库适配组件”，按需查找自己用到的组件：
+jyoushitou-dbpool（vcpkg 端口）安装为“1 个通用连接池核心组件 + n 个数据库适配组件”，
+CMake 的 find_package 名称仍为 dbpool / dbpool-*，按需查找自己用到的组件：
 
     # 核心连接池（不依赖任何数据库客户端）
     find_package(dbpool CONFIG REQUIRED)
@@ -17,12 +18,12 @@ dbpool 安装为“1 个通用连接池核心组件 + n 个数据库适配组件
 
 vcpkg 安装时通过 features 只拉取所需数据库客户端：
 
-    vcpkg install "dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports --overlay-ports=<Utils仓库>/ports
+    vcpkg install "jyoushitou-dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports --overlay-ports=<Utils仓库>/ports
     # features: mysql / sqlite / postgresql / sqlserver，可组合
 
 头文件：
 
-    #include "IConnection.h"           // 通用单连接接口
+    #include "Connection.h"            // 通用单连接基类
     #include "QueryResult.h"           // 通用查询结果
     #include "DbPool.h"                // 通用连接池（核心组件）
     #include "MySQL_Connection.h"      // MySQL 单连接（dbpool-mysql）

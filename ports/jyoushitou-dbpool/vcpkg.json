@@ -1,5 +1,5 @@
 {
-  "name": "dbpool",
+  "name": "jyoushitou-dbpool",
   "version": "1.0.0",
   "description": "通用数据库连接池核心 + 可插拔数据库适配组件（C++17）；MySQL / SQLite / PostgreSQL / SQL Server 通过 features 按需安装",
   "homepage": "https://github.com/jyoushitou/cpp_MySQL",

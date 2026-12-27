@@ -219,7 +219,7 @@ void StartMySQL()
     // 通用连接池只负责池化；MySQL 连接由适配组件的工厂创建
     pool = std::make_unique<Sql::DbPool>();
     if (!pool->init(poolConfig,
-                    [connectionConfig](bool tempConnect) -> Sql::IConnection*
+                    [connectionConfig](bool tempConnect) -> Sql::Connection*
                     {
                         auto* conn = new Sql::MySQL::Connection(tempConnect);
                         if (!conn->Connect(connectionConfig) || conn->GetConn() == nullptr)
@@ -335,7 +335,7 @@ Sql::MySQLTask BuildMySQLTask(const int& type, const std::string& msg)
                 return nullptr;
             }
 
-            return [select, CheckUser](Sql::Connection* conn) -> std::string
+            return [select, CheckUser](Sql::MySQL::Connection* conn) -> std::string
             {
                 // 获取句柄
                 MYSQL* raw = conn->GetConn();
@@ -385,12 +385,12 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
     Utils::Out::Release::outMsg("准备获取连接");
 
     // 非阻塞尝试拿连接
-    Sql::IConnection* leased = pool->GetConnection();
+    Sql::Connection* leased = pool->GetConnection();
 
     if (leased)
     {
         Utils::Out::Release::outMsg("获取到连接，放入到线程池队列等待执行");
-        auto* conn = static_cast<Sql::Connection*>(leased);
+        auto* conn = static_cast<Sql::MySQL::Connection*>(leased);
         // 有连接：打包完整任务给线程池
         threadpool->enques([task, conn, session, msg_id]() { RunTaskAndReply(task, conn, session, msg_id); });
     }
@@ -399,13 +399,13 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
         Utils::Out::Release::outMsg("当前连接池耗尽，正在等待连接");
         // 无连接：注册等待回调
         bool ok = pool->WaitForConnection(
-            [task, session, msg_id](Sql::IConnection* leasedConn)
+            [task, session, msg_id](Sql::Connection* leasedConn)
             {
                 if (leasedConn == nullptr)
                 {
                     return;
                 }
-                auto* conn = static_cast<Sql::Connection*>(leasedConn);
+                auto* conn = static_cast<Sql::MySQL::Connection*>(leasedConn);
                 Utils::Out::Release::outMsg("查看线程池是否初始化");
                 if (threadpool)
                 {
@@ -482,7 +482,8 @@ void Start()
 }
 
 // 执行任务并回复、归还连接（线程池工作线程中执行）
-void RunTaskAndReply(Sql::MySQLTask task, Sql::Connection* conn, std::shared_ptr<Net::Server::Session> session,
+void RunTaskAndReply(Sql::MySQLTask task, Sql::MySQL::Connection* conn,
+                     std::shared_ptr<Net::Server::Session> session,
                      unsigned long long msg_id)
 {
     Utils::Out::Release::outMsg("检查连接池是否创建");

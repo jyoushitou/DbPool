@@ -55,7 +55,7 @@ namespace
     /// @param[in]  config      MySQL 连接参数
     /// @param[in]  tempConnect true 临时连接，空闲时可被回收
     /// @return     已连接的 MySQL 连接；失败返回 nullptr
-    Sql::IConnection* CreateMySQLConnection(const Sql::MySQL::Config& config, bool tempConnect)
+    Sql::Connection* CreateMySQLConnection(const Sql::MySQL::Config& config, bool tempConnect)
     {
         auto* conn = new Sql::MySQL::Connection(tempConnect);
         if (!conn->Connect(config) || conn->GetConn() == nullptr)
@@ -121,14 +121,14 @@ int main(int argc, char** argv)
     // 通用连接池通过工厂创建 MySQL 连接
     Sql::DbPool pool;
     if (!pool.init(poolConfig,
-                   [connectionConfig](bool tempConnect) -> Sql::IConnection*
+                   [connectionConfig](bool tempConnect) -> Sql::Connection*
                    { return CreateMySQLConnection(connectionConfig, tempConnect); }))
     {
         std::fprintf(stderr, "连接池初始化失败：请检查地址、账号、密码与数据库名\n");
         return 1;
     }
 
-    Sql::IConnection* conn = pool.GetConnection();
+    Sql::Connection* conn = pool.GetConnection();
     if (conn == nullptr)
     {
         std::fprintf(stderr, "获取连接失败\n");
