@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 #include <exception>
+#include <vector>
 
 bool CheckConfigMessage(const sql::sql_node& node)
 {
@@ -222,7 +223,7 @@ void StartMySQL()
                     [connectionConfig](bool tempConnect) -> Sql::Connection*
                     {
                         auto* conn = new Sql::MySQL::Connection(tempConnect);
-                        if (!conn->Connect(connectionConfig) || conn->GetConn() == nullptr)
+                        if (!conn->Connect(connectionConfig))
                         {
                             delete conn;
                             return nullptr;
@@ -325,22 +326,10 @@ Sql::MySQLTask BuildMySQLTask(const int& type, const std::string& msg)
 
             return [select, CheckUser](Sql::MySQL::Connection* conn) -> std::string
             {
-                // 获取句柄
-                MYSQL* raw = conn->GetConn();
-                // 创建缓冲区
-                size_t len = CheckUser.name().size() * 2 + 1;
-                char* escaped = new char[len];
-
-                // 使用缓冲区创造缓冲大小
-                mysql_real_escape_string(raw, escaped, CheckUser.name().c_str(), CheckUser.name().size());
-
-                // 构造sql语句
-                std::string where = "name = '" + std::string(escaped) + "'";
-
-                // 删除缓冲区
-                delete[] escaped;
-
-                return recv_select(select.type(), conn->SelectWhere("*", CheckUser.head().table(), where));
+                const std::vector<Sql::DbCondition> conditions{
+                    {"name", Sql::DbCompareOp::Equal, CheckUser.name()}};
+                return recv_select(select.type(),
+                                   conn->SelectWhere("*", CheckUser.head().table(), conditions));
             };
         }
         default:

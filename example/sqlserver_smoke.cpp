@@ -29,7 +29,7 @@ int main()
     }
 
     Sql::SQLServer::Connection conn(true);
-    if (conn.GetConn() != SQL_NULL_HDBC || conn.IsConnected() || conn.Ping())
+    if (conn.IsConnected() || conn.Ping())
     {
         return Fail("new connection should be closed");
     }

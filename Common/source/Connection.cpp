@@ -24,44 +24,6 @@ namespace Sql
             return IsIdentifierStart(c) || (c >= '0' && c <= '9');
         }
 
-        /// @brief 校验简单标识符；允许用点号分隔 schema / table
-        bool IsValidIdentifier(const std::string& name)
-        {
-            if (name.empty())
-            {
-                return false;
-            }
-
-            bool atStart = true;
-            for (char c : name)
-            {
-                if (c == '.')
-                {
-                    if (atStart)
-                    {
-                        return false;
-                    }
-                    atStart = true;
-                    continue;
-                }
-
-                if (atStart)
-                {
-                    if (!IsIdentifierStart(c))
-                    {
-                        return false;
-                    }
-                    atStart = false;
-                }
-                else if (!IsIdentifierPart(c))
-                {
-                    return false;
-                }
-            }
-
-            return !atStart;
-        }
-
         /// @brief 字符串是否包含 NUL 字节
         bool ContainsNull(const std::string& value)
         {
@@ -80,88 +42,164 @@ namespace Sql
             return ok ? DbResult::Success : DbResult::Failed;
         }
 
-        /// @brief 构造 WHERE 条件 SQL；多个条件按 AND 组合
-        template <typename QuoteFn>
-        DbResult BuildConditionsSql(const std::vector<DbCondition>& conditions, QuoteFn&& quote, std::string& out)
+    } // namespace
+
+    bool Connection::ValidateIdentifier(const std::string& name)
+    {
+        if (name.empty())
         {
-            out.clear();
-            if (conditions.empty())
+            return false;
+        }
+
+        bool atStart = true;
+        for (char c : name)
+        {
+            if (c == '.')
+            {
+                if (atStart)
+                {
+                    return false;
+                }
+                atStart = true;
+                continue;
+            }
+
+            if (atStart)
+            {
+                if (!IsIdentifierStart(c))
+                {
+                    return false;
+                }
+                atStart = false;
+            }
+            else if (!IsIdentifierPart(c))
+            {
+                return false;
+            }
+        }
+
+        return !atStart;
+    }
+
+    bool Connection::ValidateIdentifierList(const std::string& list, bool allowStar)
+    {
+        if (allowStar && list == "*")
+        {
+            return true;
+        }
+        if (list.empty())
+        {
+            return false;
+        }
+
+        std::size_t start = 0;
+        while (true)
+        {
+            const std::size_t comma = list.find(',', start);
+            const std::size_t end = (comma == std::string::npos) ? list.size() : comma;
+            std::string item = list.substr(start, end - start);
+
+            const std::size_t first = item.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos)
+            {
+                return false;
+            }
+            const std::size_t last = item.find_last_not_of(" \t\r\n");
+            item = item.substr(first, last - first + 1);
+            if (!ValidateIdentifier(item))
+            {
+                return false;
+            }
+
+            if (comma == std::string::npos)
+            {
+                break;
+            }
+            start = comma + 1;
+        }
+
+        return true;
+    }
+
+    DbResult Connection::BuildConditionsSql(const std::vector<DbCondition>& conditions, std::string& out) const
+    {
+        out.clear();
+        if (conditions.empty())
+        {
+            return DbResult::InvalidParam;
+        }
+
+        for (std::size_t i = 0; i < conditions.size(); ++i)
+        {
+            const DbCondition& condition = conditions[i];
+            if (!ValidateIdentifier(condition.column) || !IsValidValue(condition.value))
             {
                 return DbResult::InvalidParam;
             }
 
-            for (std::size_t i = 0; i < conditions.size(); ++i)
+            if (i != 0)
             {
-                const DbCondition& condition = conditions[i];
-                if (!IsValidIdentifier(condition.column) || !IsValidValue(condition.value))
+                out += " and ";
+            }
+            out += condition.column;
+
+            if (!condition.value.has_value())
+            {
+                if (condition.op == DbCompareOp::Equal)
+                {
+                    out += " is null";
+                }
+                else if (condition.op == DbCompareOp::NotEqual)
+                {
+                    out += " is not null";
+                }
+                else
                 {
                     return DbResult::InvalidParam;
                 }
-
-                if (i != 0)
-                {
-                    out += " and ";
-                }
-                out += condition.column;
-
-                if (!condition.value.has_value())
-                {
-                    if (condition.op == DbCompareOp::Equal)
-                    {
-                        out += " is null";
-                    }
-                    else if (condition.op == DbCompareOp::NotEqual)
-                    {
-                        out += " is not null";
-                    }
-                    else
-                    {
-                        return DbResult::InvalidParam;
-                    }
-                    continue;
-                }
-
-                const char* op = nullptr;
-                switch (condition.op)
-                {
-                case DbCompareOp::Equal:
-                    op = " = ";
-                    break;
-                case DbCompareOp::NotEqual:
-                    op = " <> ";
-                    break;
-                case DbCompareOp::Less:
-                    op = " < ";
-                    break;
-                case DbCompareOp::LessEqual:
-                    op = " <= ";
-                    break;
-                case DbCompareOp::Greater:
-                    op = " > ";
-                    break;
-                case DbCompareOp::GreaterEqual:
-                    op = " >= ";
-                    break;
-                case DbCompareOp::Like:
-                    op = " like ";
-                    break;
-                default:
-                    return DbResult::InvalidParam;
-                }
-
-                std::string literal;
-                if (!quote(*condition.value, literal))
-                {
-                    return DbResult::Failed;
-                }
-
-                out += op;
-                out += literal;
+                continue;
             }
 
-            return DbResult::Success;
+            const char* op = nullptr;
+            switch (condition.op)
+            {
+            case DbCompareOp::Equal:
+                op = " = ";
+                break;
+            case DbCompareOp::NotEqual:
+                op = " <> ";
+                break;
+            case DbCompareOp::Less:
+                op = " < ";
+                break;
+            case DbCompareOp::LessEqual:
+                op = " <= ";
+                break;
+            case DbCompareOp::Greater:
+                op = " > ";
+                break;
+            case DbCompareOp::GreaterEqual:
+                op = " >= ";
+                break;
+            case DbCompareOp::Like:
+                op = " like ";
+                break;
+            default:
+                return DbResult::InvalidParam;
+            }
+
+            std::string literal;
+            if (!QuoteValue(*condition.value, literal))
+            {
+                return DbResult::Failed;
+            }
+
+            out += op;
+            out += literal;
         }
-    } // namespace
+
+        return DbResult::Success;
+    }
 
     Connection::Connection(bool tempConnect)
         : TempConnect(tempConnect), LastUsedTime(Utils::Time::nowTime())
@@ -207,7 +245,7 @@ namespace Sql
         {
             return DbResult::NotConnected;
         }
-        if (!IsValidIdentifier(table) || fields.empty())
+        if (!ValidateIdentifier(table) || fields.empty())
         {
             return DbResult::InvalidParam;
         }
@@ -217,7 +255,7 @@ namespace Sql
         for (std::size_t i = 0; i < fields.size(); ++i)
         {
             const DbFieldValue& field = fields[i];
-            if (!IsValidIdentifier(field.column) || !IsValidValue(field.value))
+            if (!ValidateIdentifier(field.column) || !IsValidValue(field.value))
             {
                 return DbResult::InvalidParam;
             }
@@ -247,7 +285,7 @@ namespace Sql
         {
             return DbResult::NotConnected;
         }
-        if (!IsValidIdentifier(table) || fields.empty())
+        if (!ValidateIdentifier(table) || fields.empty())
         {
             return DbResult::InvalidParam;
         }
@@ -256,7 +294,7 @@ namespace Sql
         for (std::size_t i = 0; i < fields.size(); ++i)
         {
             const DbFieldValue& field = fields[i];
-            if (!IsValidIdentifier(field.column) || !IsValidValue(field.value))
+            if (!ValidateIdentifier(field.column) || !IsValidValue(field.value))
             {
                 return DbResult::InvalidParam;
             }
@@ -275,9 +313,7 @@ namespace Sql
         }
 
         std::string where;
-        const DbResult conditionStatus = BuildConditionsSql(
-            conditions, [this](const DbValue& value, std::string& literal) { return QuoteValue(value, literal); },
-            where);
+        const DbResult conditionStatus = BuildConditionsSql(conditions, where);
         if (conditionStatus != DbResult::Success)
         {
             return conditionStatus;
@@ -292,7 +328,7 @@ namespace Sql
         {
             return DbResult::NotConnected;
         }
-        if (!IsValidIdentifier(table))
+        if (!ValidateIdentifier(table))
         {
             return DbResult::InvalidParam;
         }
@@ -306,15 +342,13 @@ namespace Sql
         {
             return DbResult::NotConnected;
         }
-        if (!IsValidIdentifier(table))
+        if (!ValidateIdentifier(table))
         {
             return DbResult::InvalidParam;
         }
 
         std::string where;
-        const DbResult conditionStatus = BuildConditionsSql(
-            conditions, [this](const DbValue& value, std::string& literal) { return QuoteValue(value, literal); },
-            where);
+        const DbResult conditionStatus = BuildConditionsSql(conditions, where);
         if (conditionStatus != DbResult::Success)
         {
             return conditionStatus;
@@ -325,7 +359,7 @@ namespace Sql
 
     DbResult Connection::Create(const std::string& table, const std::string& definition)
     {
-        if (!IsValidIdentifier(table) || definition.empty() || ContainsNull(definition))
+        if (!ValidateIdentifier(table) || definition.empty() || ContainsNull(definition))
         {
             return DbResult::InvalidParam;
         }
@@ -335,7 +369,7 @@ namespace Sql
 
     DbResult Connection::Alter(const std::string& table, const std::string& action)
     {
-        if (!IsValidIdentifier(table) || action.empty() || ContainsNull(action))
+        if (!ValidateIdentifier(table) || action.empty() || ContainsNull(action))
         {
             return DbResult::InvalidParam;
         }
@@ -345,7 +379,7 @@ namespace Sql
 
     DbResult Connection::Drop(const std::string& table)
     {
-        if (!IsValidIdentifier(table))
+        if (!ValidateIdentifier(table))
         {
             return DbResult::InvalidParam;
         }

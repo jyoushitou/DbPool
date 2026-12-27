@@ -360,14 +360,6 @@ namespace Sql::MySQL
         return true;
     }
 
-    /// @brief      获取原始句柄
-    /// @return     MYSQL* 句柄，未连接时为 nullptr
-    /// @warning    调用方不得自行 mysql_close()
-    MYSQL* Connection::GetConn()
-    {
-        return conn;
-    }
-
     /// @brief      全表查询
     /// @param[in]  columns 列名，如 "id,name"
     /// @param[in]  tables  表名
@@ -385,6 +377,30 @@ namespace Sql::MySQL
     QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables, const std::string& where)
     {
         return ConvertResult(QueryReturn("select " + columns + " from " + tables + " where " + where + ";"));
+    }
+
+    /// @brief      带安全条件的查询（条件值由适配组件转义）
+    QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
+                                        const std::vector<DbCondition>& conditions)
+    {
+        if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
+        {
+            QueryResult result;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string where;
+        const DbResult conditionStatus = BuildConditionsSql(conditions, where);
+        if (conditionStatus != DbResult::Success)
+        {
+            QueryResult result;
+            result.error = "查询条件校验失败";
+            return result;
+        }
+
+        return ConvertResult(
+            QueryReturn("select " + columns + " from " + tables + " where " + where + ";"));
     }
 
     /// @brief      模糊查询

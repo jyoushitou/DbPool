@@ -35,10 +35,6 @@ int main()
     {
         Sql::MySQL::Connection conn(true);
 
-        if (conn.GetConn() != nullptr)
-        {
-            return Fail("new Connection should not own a handle");
-        }
         if (conn.IsConnected())
         {
             return Fail("new Connection should not be connected");

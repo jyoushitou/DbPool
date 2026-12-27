@@ -58,7 +58,7 @@ namespace
     Sql::Connection* CreateMySQLConnection(const Sql::MySQL::Config& config, bool tempConnect)
     {
         auto* conn = new Sql::MySQL::Connection(tempConnect);
-        if (!conn->Connect(config) || conn->GetConn() == nullptr)
+        if (!conn->Connect(config))
         {
             delete conn;
             return nullptr;

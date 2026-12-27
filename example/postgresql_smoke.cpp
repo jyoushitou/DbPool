@@ -18,7 +18,7 @@ int main()
     }
 
     Sql::PostgreSQL::Connection conn(true);
-    if (conn.GetConn() != nullptr || conn.IsConnected() || conn.Ping())
+    if (conn.IsConnected() || conn.Ping())
     {
         std::printf("dbpool postgresql smoke test FAILED: new connection should be closed\n");
         return 1;

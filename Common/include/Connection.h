@@ -174,6 +174,15 @@ namespace Sql
         void SetUpdateLastTime() noexcept;
 
     protected:
+        /// @brief 校验简单标识符（字母/数字/下划线，可带点号分隔的 schema）
+        static bool ValidateIdentifier(const std::string& name);
+
+        /// @brief 校验逗号分隔的标识符列表；allowStar 为 true 时允许单个 "*"
+        static bool ValidateIdentifierList(const std::string& list, bool allowStar = false);
+
+        /// @brief 校验并构造 WHERE 条件 SQL（多个条件按 AND 组合）
+        DbResult BuildConditionsSql(const std::vector<DbCondition>& conditions, std::string& out) const;
+
         /// @brief 将值转义为 SQL 字面量（nullopt 输出 NULL）；失败返回 false
         virtual bool QuoteValue(const DbValue& value, std::string& out) const = 0;
 

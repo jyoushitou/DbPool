@@ -253,9 +253,4 @@ namespace Sql::PostgreSQL
         return result;
     }
 
-    PGconn* Connection::GetConn() const noexcept
-    {
-        return conn;
-    }
-
 } // namespace Sql::PostgreSQL

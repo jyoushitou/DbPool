@@ -476,9 +476,4 @@ namespace Sql::SQLServer
         return result;
     }
 
-    SQLHDBC Connection::GetConn() const noexcept
-    {
-        return dbc;
-    }
-
 } // namespace Sql::SQLServer

@@ -217,11 +217,6 @@ namespace Sql::SQLite
         return result;
     }
 
-    sqlite3* Connection::GetConn() const noexcept
-    {
-        return db;
-    }
-
     long long Connection::Changes() const noexcept
     {
         return db != nullptr ? static_cast<long long>(sqlite3_changes(db)) : 0;

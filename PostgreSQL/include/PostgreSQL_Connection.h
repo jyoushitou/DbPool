@@ -50,10 +50,6 @@ namespace Sql::PostgreSQL
         /// @brief      执行不返回结果集的 SQL
         bool QueryNoReturn(const std::string& sql) override;
 
-        /// @brief      获取原始 libpq 连接句柄
-        /// @warning    调用方不得自行 PQfinish()，所有权仍属于本对象
-        PGconn* GetConn() const noexcept;
-
         /// @brief      关闭连接（可重复调用）
         void DisConnect();
 

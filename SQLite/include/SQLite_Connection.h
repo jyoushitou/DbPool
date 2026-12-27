@@ -43,10 +43,6 @@ namespace Sql::SQLite
         /// @brief      执行不返回结果集的 SQL
         bool QueryNoReturn(const std::string& sql) override;
 
-        /// @brief      获取原始 sqlite3 句柄
-        /// @warning    调用方不得自行 sqlite3_close()，所有权仍属于本对象
-        sqlite3* GetConn() const noexcept;
-
         /// @brief      最近一次语句影响的行数
         long long Changes() const noexcept;
 

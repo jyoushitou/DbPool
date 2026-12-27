@@ -65,11 +65,6 @@ namespace Sql::MySQL
         /// @brief      检查连接是否可用
         bool Ping() override;
 
-        /// @brief      获取原始句柄
-        /// @return     MYSQL* 句柄，未连接时为 nullptr
-        /// @warning    调用方不得自行 mysql_close()，所有权仍属于本对象
-        MYSQL* GetConn();
-
         // === 通用查询接口（Sql::Connection） ===
 
         /// @brief      执行无返回结果的语句
@@ -81,6 +76,9 @@ namespace Sql::MySQL
         QueryResult Select(const std::string& columns, const std::string& tables);
         /// @brief      带一个条件的查询
         QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where);
+        /// @brief      带安全条件的查询（条件值由适配组件转义）
+        QueryResult SelectWhere(const std::string& columns, const std::string& tables,
+                                const std::vector<DbCondition>& conditions);
         /// @brief      模糊查询
         QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
                                const std::string& value);
