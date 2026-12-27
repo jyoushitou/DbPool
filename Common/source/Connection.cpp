@@ -20,6 +20,26 @@ namespace Sql
         return TempConnect;
     }
 
+    bool Connection::Insert(const std::string& table, const std::string& columns, const std::string& values)
+    {
+        return QueryNoReturn("insert into " + table + " (" + columns + ") values (" + values + ");");
+    }
+
+    bool Connection::Update(const std::string& table, const std::string& assignments, const std::string& where)
+    {
+        return QueryNoReturn("update " + table + " set " + assignments + " where " + where);
+    }
+
+    bool Connection::Delete(const std::string& table)
+    {
+        return QueryNoReturn("delete from " + table);
+    }
+
+    bool Connection::DeleteWhere(const std::string& table, const std::string& where)
+    {
+        return QueryNoReturn("delete from " + table + " where " + where);
+    }
+
     long long Connection::GetLastSeconds() const noexcept
     {
         return static_cast<long long>(Utils::Time::computeTime(LastUsedTime));

@@ -28,7 +28,8 @@ namespace Sql
     /// @class       Connection
     /// @brief       通用单连接基类（单连接对象的基类）
     /// @details     保存连接池需要的公共元数据（临时连接标记、最后使用时间），并约定
-    ///              各数据库适配组件的 Connection 都必须实现的 Ping / 执行 / 查询接口。
+    ///              各数据库适配组件都必须实现的 Ping / 执行 / 查询接口，并提供基于 QueryNoReturn 的
+    ///              通用 Insert / Update / Delete / DeleteWhere 辅助接口。
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
     class Connection
     {
@@ -56,6 +57,35 @@ namespace Sql
         /// @param[in]  sql 完整 SQL
         /// @return     通用查询结果；失败时 ok 为 false 且 error 有原因
         virtual QueryResult Query(const std::string& sql) = 0;
+
+        /// @brief      插入一行数据
+        /// @param[in]  table   表名
+        /// @param[in]  columns 列名列表，如 "name,age"
+        /// @param[in]  values  值列表，如 "'tom',18"
+        /// @return     true 执行成功；false 未连接或执行失败
+        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
+        virtual bool Insert(const std::string& table, const std::string& columns, const std::string& values);
+
+        /// @brief      更新满足条件的数据
+        /// @param[in]  table       表名
+        /// @param[in]  assignments 赋值表达式，如 "age=18"
+        /// @param[in]  where       条件表达式，如 "id=1"
+        /// @return     true 执行成功；false 未连接或执行失败
+        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
+        virtual bool Update(const std::string& table, const std::string& assignments, const std::string& where);
+
+        /// @brief      删除表内全部数据
+        /// @param[in]  table 表名
+        /// @return     true 执行成功；false 未连接或执行失败
+        /// @warning    删除全表数据且不可恢复；SQL 片段直接拼接
+        virtual bool Delete(const std::string& table);
+
+        /// @brief      按条件删除数据
+        /// @param[in]  table 表名
+        /// @param[in]  where 条件表达式，如 "id=1"
+        /// @return     true 执行成功；false 未连接或执行失败
+        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
+        virtual bool DeleteWhere(const std::string& table, const std::string& where);
 
         /// @brief      获取连接类型
         /// @return     true 临时连接；false 常驻连接

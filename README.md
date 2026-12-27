@@ -23,7 +23,8 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   数据库客户端；`dbpool-mysql`、`dbpool-sqlite`、`dbpool-postgresql`、`dbpool-sqlserver`
   各自是独立的 CMake 组件与链接目标，只依赖对应数据库的客户端库。
 - **通用层**（[Common/include](Common/include)）：`Sql::Connection` 约定
-  `Ping / QueryNoReturn / Query` 以及临时连接标记、最后使用时间；`Sql::QueryResult` 提供
+  `Ping / QueryNoReturn / Query` 以及临时连接标记、最后使用时间，并提供 `Insert / Update / Delete / DeleteWhere`
+  通用 DML 接口；`Sql::QueryResult` 提供
   与数据库无关的 `columns + rows` 结果；`Sql::DbPoolConfig` 保存连接池配置；
   `Sql::ConnectionConfig` 保存地址、端口、账号、密码、数据库名和建连超时。
   MySQL / PostgreSQL / SQL Server 的 `Config` 继承 `Sql::ConnectionConfig`，只补充各自专属选项；
@@ -343,6 +344,10 @@ if (sqlServer.Connect(sqlServerConfig))
 `Sql::QueryResult` 与 `Sql::QueryRow` 定义在 `Common/include/Connection.h`：`ok` 表示执行成功，`error` 是失败原因，
 `columns` 是列名，`rows` 是 `std::optional<std::string>` 的二维数组（SQL NULL 对应 `std::nullopt`）。
 SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
+
+`Sql::Connection` 还提供 `Insert(table, columns, values)`、`Update(table, assignments, where)`、
+`Delete(table)`、`DeleteWhere(table, where)` 四个通用 DML 辅助接口，默认拼接标准 SQL 并调用 `QueryNoReturn`。
+这些参数片段会直接拼进 SQL，外部输入请自行安全转义或改用参数化 SQL。
 
 ### 通用连接池用法
 

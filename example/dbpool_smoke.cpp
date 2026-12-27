@@ -79,6 +79,22 @@ int main()
         return Fail("query through pooled connection returned unexpected result");
     }
 
+    if (!conn->QueryNoReturn("CREATE TABLE dml_t (id INTEGER PRIMARY KEY, v TEXT);") ||
+        !conn->Insert("dml_t", "v", "'a'") ||
+        !conn->Update("dml_t", "v='b'", "v='a'") ||
+        !conn->DeleteWhere("dml_t", "v='b'") ||
+        !conn->Insert("dml_t", "v", "'c'") ||
+        !conn->Delete("dml_t"))
+    {
+        return Fail("DML helpers on Connection failed");
+    }
+    Sql::QueryResult dmlCount = conn->Query("SELECT COUNT(*) FROM dml_t;");
+    if (!dmlCount.ok || dmlCount.rows.size() != 1 || !dmlCount.rows[0][0].has_value() ||
+        *dmlCount.rows[0][0] != "0")
+    {
+        return Fail("DML helpers did not change dml_t as expected");
+    }
+
     pool.ReConnection(conn);
 
     bool delivered = false;

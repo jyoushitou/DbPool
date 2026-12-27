@@ -89,21 +89,9 @@ namespace Sql::MySQL
         MYSQL_RES* SelectLike(const std::string& row, const std::string& tables, const std::string& where,
                               const std::string& value);
 
-        // === 插入 ===
-
-        bool Insert(const std::string& tables, const std::string& list, const std::string& value);
-
+        // === 其他 ===
         /// @brief      日志归档（未实现）
         bool InsertLog();
-
-        // === 更新 ===
-
-        bool Update(const std::string& table, const std::string& list, const std::string& where);
-
-        // === 删除 ===
-
-        bool Delete(const std::string& table);
-        bool DeleteWhere(const std::string& tables, const std::string& where);
 
         // === 自定义语句 ===
 

@@ -351,45 +351,4 @@ namespace Sql::MySQL
         return QueryReturn(sql);
     }
 
-    /// @brief      插入一行
-    /// @param[in]  tables 表名
-    /// @param[in]  list   列名，如 "name,age"
-    /// @param[in]  value  值，如 "'tom',18"
-    /// @return     true 执行成功；false 失败
-    bool Connection::Insert(const std::string& tables, const std::string& list, const std::string& value)
-    {
-        std::string sql = "insert into " + tables + " (" + list + ") values (" + value + ");";
-        return QueryNoReturn(sql);
-    }
-
-    /// @brief      更新数据
-    /// @param[in]  table 表名
-    /// @param[in]  list  赋值表达式，如 "age=18"
-    /// @param[in]  where 条件表达式
-    /// @return     true 执行成功；false 失败
-    bool Connection::Update(const std::string& table, const std::string& list, const std::string& where)
-    {
-        std::string sql = "update " + table + " set " + list + " where " + where;
-        return QueryNoReturn(sql);
-    }
-
-    /// @brief      清空表
-    /// @param[in]  table 表名
-    /// @return     true 执行成功；false 失败
-    /// @warning    删除全表数据，不可恢复
-    bool Connection::Delete(const std::string& table)
-    {
-        std::string sql = "delete from " + table;
-        return QueryNoReturn(sql);
-    }
-
-    /// @brief      按条件删除
-    /// @param[in]  table 表名
-    /// @param[in]  where 条件表达式
-    /// @return     true 执行成功；false 失败
-    bool Connection::DeleteWhere(const std::string& table, const std::string& where)
-    {
-        std::string sql = "delete from " + table + " where " + where;
-        return QueryNoReturn(sql);
-    }
 } // namespace Sql::MySQL
