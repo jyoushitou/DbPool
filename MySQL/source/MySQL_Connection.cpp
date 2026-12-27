@@ -278,6 +278,30 @@ namespace Sql::MySQL
             return result;
         }
 
+        result = ConvertResult(res);
+        SetUpdateLastTime();
+        return result;
+    }
+
+    /// @brief      将 MySQL 原生结果集转换为通用 QueryResult（并释放结果集）
+    QueryResult Connection::ConvertResult(MYSQL_RES* res)
+    {
+        QueryResult result;
+
+        if (res == nullptr)
+        {
+            if (conn != nullptr)
+            {
+                const char* error = mysql_error(conn);
+                result.error = (error != nullptr && *error != '\0') ? error : "MySQL 查询失败";
+            }
+            else
+            {
+                result.error = "MySQL 数据库未连接";
+            }
+            return result;
+        }
+
         const unsigned int fields = mysql_num_fields(res);
         MYSQL_FIELD* fieldInfo = mysql_fetch_fields(res);
         result.columns.reserve(fields);
@@ -307,7 +331,6 @@ namespace Sql::MySQL
         }
 
         mysql_free_result(res);
-        SetUpdateLastTime();
         result.ok = true;
         return result;
     }
@@ -346,36 +369,36 @@ namespace Sql::MySQL
     }
 
     /// @brief      全表查询
-    /// @param[in]  list   列名，如 "id,name"
-    /// @param[in]  tables 表名
-    /// @return     结果集；失败返回 nullptr
-    MYSQL_RES* Connection::Select(const std::string& list, const std::string& tables)
+    /// @param[in]  columns 列名，如 "id,name"
+    /// @param[in]  tables  表名
+    /// @return     通用查询结果
+    QueryResult Connection::Select(const std::string& columns, const std::string& tables)
     {
-        std::string sql = "select " + list + " from " + tables + ";";
-        return QueryReturn(sql);
+        return ConvertResult(QueryReturn("select " + columns + " from " + tables + ";"));
     }
+
     /// @brief      带一个条件的查询
-    /// @param[in]  list   列名
-    /// @param[in]  tables 表名
-    /// @param[in]  where  条件表达式，如 "id=1"
-    /// @return     结果集；失败返回 nullptr
-    MYSQL_RES* Connection::SelectWhere(const std::string& list, const std::string& tables, const std::string& where)
+    /// @param[in]  columns 列名
+    /// @param[in]  tables  表名
+    /// @param[in]  where   条件表达式，如 "id=1"
+    /// @return     通用查询结果
+    QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables, const std::string& where)
     {
-        std::string sql = "select " + list + " from " + tables + " where " + where + ";";
-        return QueryReturn(sql);
+        return ConvertResult(QueryReturn("select " + columns + " from " + tables + " where " + where + ";"));
     }
+
     /// @brief      模糊查询
-    /// @param[in]  list   列名
-    /// @param[in]  tables 表名
-    /// @param[in]  where  条件列
-    /// @param[in]  value  匹配值，如 "'%abc%'"
-    /// @return     结果集；失败返回 nullptr
+    /// @param[in]  columns 列名
+    /// @param[in]  tables  表名
+    /// @param[in]  where   条件列
+    /// @param[in]  value   匹配值，如 "'%abc%'"
+    /// @return     通用查询结果
     /// @warning    不做转义，外部输入请先自行转义
-    MYSQL_RES* Connection::SelectLike(const std::string& list, const std::string& tables, const std::string& where,
-                                      const std::string& value)
+    QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
+                                       const std::string& where, const std::string& value)
     {
-        std::string sql = "select " + list + " from " + tables + " where " + where + " Like " + value + ";";
-        return QueryReturn(sql);
+        return ConvertResult(
+            QueryReturn("select " + columns + " from " + tables + " where " + where + " like " + value + ";"));
     }
 
 } // namespace Sql::MySQL

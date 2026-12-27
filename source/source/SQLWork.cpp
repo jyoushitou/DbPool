@@ -240,62 +240,50 @@ void StartMySQL()
     Utils::Out::Release::outMsg("创建MySQL连接池成功");
 }
 
-// 将 MYSQL_RES* 格式化为回复文本（并释放）
-std::string recv_select(int type, MYSQL_RES* res)
+// 将通用 QueryResult 格式化为回复文本
+std::string recv_select(int type, const Sql::QueryResult& result)
 {
-    if (!res)
+    if (!result.ok)
     {
         Utils::Out::Release::outMsg("未查询数据");
         return "查询失败";
     }
 
+    if (result.rows.empty())
+    {
+        Utils::Out::Release::outMsg("未查询数据");
+        return "查询成功，无数据";
+    }
+
     Utils::Out::Release::outMsg("查询到数据!开始解析并构建回复");
 
-    // 构建回复字符串
     webuser::WebUser Select_user;
-
-    MYSQL_ROW row;
 
     switch (type)
     {
     case 1:
-        // 取出行
-        row = mysql_fetch_row(res);
-        if (!row) // 查无此人
-        {
-            mysql_free_result(res);
-            return "查询成功，无数据";
-        }
-        // 构建查询结果
-        Select_user.set_uid(row[0] ? static_cast<uint32_t>(std::strtoul(row[0], nullptr, 10)) : 0);
-        Select_user.set_name(row[1] ? row[1] : "");
-        Select_user.set_password(row[2] ? row[2] : "");
-        Select_user.set_permissions(row[3] ? static_cast<uint32_t>(std::strtoul(row[3], nullptr, 10)) : 0);
+    {
+        const Sql::QueryRow& row = result.rows.front();
+        const auto cell = [&row](std::size_t index) -> const std::string*
+        { return index < row.size() && row[index].has_value() ? &(*row[index]) : nullptr; };
 
+        const std::string* uid = cell(0);
+        const std::string* name = cell(1);
+        const std::string* password = cell(2);
+        const std::string* permissions = cell(3);
+
+        Select_user.set_uid(uid ? static_cast<uint32_t>(std::strtoul(uid->c_str(), nullptr, 10)) : 0);
+        Select_user.set_name(name ? *name : "");
+        Select_user.set_password(password ? *password : "");
+        Select_user.set_permissions(permissions
+                                        ? static_cast<uint32_t>(std::strtoul(permissions->c_str(), nullptr, 10))
+                                        : 0);
         break;
-
+    }
     default:
         break;
     }
 
-    // while ((row = mysql_fetch_row(res)))
-    // {
-    //     for (unsigned int i = 0; i < fields; i++)
-    //     {
-    //         if (i > 0)
-    //             reply += "\t";
-    //         if (row[i])
-    //             reply += row[i];
-    //     }
-    //     reply += "\n";
-    // }
-
-    // mysql_free_result(res);
-
-    // 释放mysql字符集
-    mysql_free_result(res);
-
-    // 转换成字符串
     std::string reply = Select_user.SerializeAsString();
 
     Utils::Out::Release::outMsg("构建完成！");

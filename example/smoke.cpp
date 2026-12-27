@@ -63,6 +63,11 @@ int main()
         {
             return Fail("DDL on a closed connection should return NotConnected");
         }
+        Sql::QueryResult selectResult = conn.Select("1", "t");
+        if (selectResult.ok || selectResult.error.empty())
+        {
+            return Fail("Select() on a closed connection should return a failed QueryResult");
+        }
     }
 
     // 2) 通用连接池：未 init 时等待队列可用，shutdown 可安全清理

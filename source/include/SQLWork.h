@@ -103,7 +103,7 @@ void StartMySQL();
 Sql::MySQLTask BuildMySQLTask(const int& type, const std::string& msg);
 
 // 构建回复文本
-std::string recv_select(int type, MYSQL_RES* res);
+std::string recv_select(int type, const Sql::QueryResult& result);
 
 // 将MySQL打包成任务
 void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long msg_id, int node_type,

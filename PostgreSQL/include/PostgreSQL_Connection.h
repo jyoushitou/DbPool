@@ -50,11 +50,6 @@ namespace Sql::PostgreSQL
         /// @brief      执行不返回结果集的 SQL
         bool QueryNoReturn(const std::string& sql) override;
 
-        /// @brief      执行有返回结果的语句（libpq 原生结果）
-        /// @return     PGresult*；失败或无结果集时返回 nullptr
-        /// @warning    调用方必须 PQclear() 释放返回的结果
-        PGresult* QueryReturn(const std::string& sql);
-
         /// @brief      获取原始 libpq 连接句柄
         /// @warning    调用方不得自行 PQfinish()，所有权仍属于本对象
         PGconn* GetConn() const noexcept;
@@ -72,6 +67,11 @@ namespace Sql::PostgreSQL
     private:
         Connection(const Connection&) = delete;
         Connection& operator=(const Connection&) = delete;
+
+        /// @brief      执行有返回结果的语句，取得 libpq 原生结果集（内部使用）
+        /// @return     PGresult*；失败或无结果集时返回 nullptr
+        /// @warning    结果集需调用方 PQclear() 释放
+        PGresult* QueryReturn(const std::string& sql);
 
         PGconn* conn = nullptr; ///< 底层 libpq 连接句柄
     };

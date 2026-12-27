@@ -75,23 +75,19 @@ namespace Sql::MySQL
         /// @brief      执行无返回结果的语句
         bool QueryNoReturn(const std::string& sql) override;
 
-        // === 查询（MySQL 原生结果集） ===
+        // === 查询辅助接口（统一返回通用 QueryResult） ===
 
-        MYSQL_RES* Select(const std::string& row, const std::string& tables);
-        MYSQL_RES* SelectWhere(const std::string& row, const std::string& tables, const std::string& where);
-        MYSQL_RES* SelectLike(const std::string& row, const std::string& tables, const std::string& where,
-                              const std::string& value);
+        /// @brief      全表查询
+        QueryResult Select(const std::string& columns, const std::string& tables);
+        /// @brief      带一个条件的查询
+        QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where);
+        /// @brief      模糊查询
+        QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
+                               const std::string& value);
 
         // === 其他 ===
         /// @brief      日志归档（未实现）
         bool InsertLog();
-
-        // === 自定义语句 ===
-
-        /// @brief      执行有返回结果的语句
-        /// @return     结果集；未连接、执行失败或无结果时返回 nullptr
-        /// @warning    结果集需调用方 mysql_free_result() 释放
-        MYSQL_RES* QueryReturn(const std::string sql);
 
     protected:
         /// @brief 将值转义为 SQL 字面量（nullopt 输出 NULL）
@@ -106,6 +102,14 @@ namespace Sql::MySQL
 
         /// @brief      断开连接
         bool DisConnect();
+
+        /// @brief      执行有返回结果的语句，取得 MySQL 原生结果集（内部使用）
+        /// @return     结果集；未连接、执行失败或无结果时返回 nullptr
+        /// @warning    结果集需调用方 mysql_free_result() 释放
+        MYSQL_RES* QueryReturn(const std::string sql);
+
+        /// @brief      将 MySQL 原生结果集转换为通用 QueryResult（并释放结果集）
+        QueryResult ConvertResult(MYSQL_RES* res);
 
         MYSQL* conn = nullptr;    ///< 底层 MySQL 句柄
     };
