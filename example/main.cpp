@@ -1,11 +1,13 @@
-/// @file        main.cpp
-/// @brief       dbpool 独立演示程序：初始化连接池 -> 查询 -> 归还连接 -> 关闭
+/// @file        example/main.cpp
+/// @brief       演示程序：通用连接池 + MySQL 适配组件（初始化 -> 查询 -> 归还 -> 关闭）
 /// @author      jyoushitou
 /// @date        2026-10-24
 /// @copyright   Copyright (c) 2026
 
-#include "MySQL_Pool.h"
+#include "DbPool.h"
+#include "MySQL_Connection.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,32 +51,40 @@ namespace
         return std::atoi(text);
     }
 
-    /// @brief      打印一个结果集
-    /// @param[in]  result 待打印的结果集，可为 nullptr
-    /// @warning    内部会调用 mysql_free_result()，调用后不可再使用该结果集
-    void PrintResult(MYSQL_RES* result)
+    /// @brief      创建并连接一条 MySQL 连接（供通用连接池的工厂调用）
+    /// @param[in]  config      MySQL 连接参数
+    /// @param[in]  tempConnect true 临时连接，空闲时可被回收
+    /// @return     已连接的 MySQL 连接；失败返回 nullptr
+    Sql::IConnection* CreateMySQLConnection(const Sql::MySQL::Config& config, bool tempConnect)
     {
-        if (result == nullptr)
+        auto* conn = new Sql::MySQL::Connection(tempConnect);
+        if (!conn->Connect(config) || conn->GetConn() == nullptr)
         {
-            std::printf("（无结果集）\n");
+            delete conn;
+            return nullptr;
+        }
+        return conn;
+    }
+
+    /// @brief      打印一个通用查询结果
+    /// @param[in]  result 查询结果
+    void PrintResult(const Sql::QueryResult& result)
+    {
+        if (!result.ok)
+        {
+            std::printf("查询失败：%s\n", result.error.c_str());
             return;
         }
 
-        const unsigned int fields = mysql_num_fields(result);
-        MYSQL_ROW row = nullptr;
-        unsigned long long rows = 0;
-
-        while ((row = mysql_fetch_row(result)) != nullptr)
+        for (const Sql::QueryRow& row : result.rows)
         {
-            ++rows;
-            for (unsigned int i = 0; i < fields; ++i)
+            for (std::size_t i = 0; i < row.size(); ++i)
             {
-                std::printf("%s%s", row[i] != nullptr ? row[i] : "NULL", (i + 1 < fields) ? " | " : "\n");
+                std::printf("%s%s", row[i].has_value() ? row[i]->c_str() : "NULL",
+                            (i + 1 < row.size()) ? " | " : "\n");
             }
         }
-
-        mysql_free_result(result);
-        std::printf("（共 %llu 行）\n", rows);
+        std::printf("（共 %zu 行）\n", result.rows.size());
     }
 } // namespace
 
@@ -94,30 +104,45 @@ int main(int argc, char** argv)
 
     std::printf("连接 %s:%d 用户 %s 数据库 %s\n", ip.c_str(), port, user.c_str(), db.c_str());
 
-    Sql::MySQLPool* pool = Sql::MySQLPool::GetConnectionPool();
+    Sql::MySQL::Config connectionConfig;
+    connectionConfig.host = ip;
+    connectionConfig.port = static_cast<unsigned short>(port);
+    connectionConfig.user = user;
+    connectionConfig.password = password;
+    connectionConfig.database = db;
+    connectionConfig.connectTimeoutSeconds = 5;
 
-    // 初始 2 条、最多 8 条、空闲回收 60s、连接超时 5s、等待队列 100
-    if (!pool->init(ip, static_cast<unsigned short>(port), user, password, db, 2, 8, 60, 5, 100))
+    Sql::DbPool::Config poolConfig;
+    poolConfig.initSize = 2;
+    poolConfig.maxSize = 8;
+    poolConfig.idleTimeoutSeconds = 60;
+    poolConfig.waitQueueMax = 100;
+
+    // 通用连接池通过工厂创建 MySQL 连接
+    Sql::DbPool pool;
+    if (!pool.init(poolConfig,
+                   [connectionConfig](bool tempConnect) -> Sql::IConnection*
+                   { return CreateMySQLConnection(connectionConfig, tempConnect); }))
     {
         std::fprintf(stderr, "连接池初始化失败：请检查地址、账号、密码与数据库名\n");
         return 1;
     }
 
-    Sql::Connection* conn = pool->GetConnection();
+    Sql::IConnection* conn = pool.GetConnection();
     if (conn == nullptr)
     {
         std::fprintf(stderr, "获取连接失败\n");
-        pool->shutdown();
+        pool.shutdown();
         return 1;
     }
 
     std::printf("\n--- select version(), now() ---\n");
-    PrintResult(conn->QueryReturn("select version(), now()"));
+    PrintResult(conn->Query("select version(), now()"));
 
     // 用完必须归还
-    pool->ReConnection(conn);
+    pool.ReConnection(conn);
 
-    pool->shutdown();
+    pool.shutdown();
     std::printf("演示结束\n");
     return 0;
 }

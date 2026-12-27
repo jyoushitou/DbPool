@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -18,10 +19,18 @@
 #include "MySQL.pb.h"
 #include "User.pb.h"
 
+// 通用连接池
+#include "DbPool.h"
+
 // MySQL专属
 #include "MySQL_Connection.h"
-#include "MySQL_Pool.h"
 #include "ThreadPool.h"
+
+namespace Sql
+{
+    /// @brief RPC 服务的 MySQL 任务回调：入参是从通用连接池借出的 MySQL 连接
+    using MySQLTask = std::function<std::string(Connection*)>;
+}
 
 //===变量===
 
@@ -35,8 +44,8 @@ inline std::shared_ptr<Net::Server::Server> server_ptr;
 
 //===全局指针===
 
-// 全局MySQL连接池指针
-inline Sql::MySQLPool* pool = nullptr;
+// 全局通用连接池（连接由 MySQL 适配组件通过工厂创建）
+inline std::unique_ptr<Sql::DbPool> pool = nullptr;
 
 // 线程池指针
 inline std::unique_ptr<ThreadPool::ThreadPool> threadpool = nullptr;

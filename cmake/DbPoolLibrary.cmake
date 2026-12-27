@@ -201,7 +201,6 @@ if(DBPOOL_HAS_MYSQL)
     file(GLOB DBPOOL_MYSQL_PUBLIC_HEADERS CONFIGURE_DEPENDS "${DBPOOL_SOURCE_ROOT}/MySQL/include/*.h")
     add_library(dbpool_mysql ${_dbpool_library_type}
         "${DBPOOL_SOURCE_ROOT}/MySQL/source/MySQL_Connection.cpp"
-        "${DBPOOL_SOURCE_ROOT}/MySQL/source/MySQL_Pool.cpp"
         ${DBPOOL_MYSQL_PUBLIC_HEADERS})
     dbpool_configure_target(dbpool_mysql dbpool_mysql mysql)
     target_include_directories(dbpool_mysql

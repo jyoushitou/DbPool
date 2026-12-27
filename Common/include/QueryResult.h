@@ -15,7 +15,7 @@ namespace Sql
     /// @brief 一行结果：列顺序与 QueryResult::columns 一致；NULL 用 std::nullopt 表示
     using QueryRow = std::vector<std::optional<std::string>>;
 
-    /// @brief 通用查询结果（MySQL / SQLite / PostgreSQL 的 Query() 统一返回此类型）
+    /// @brief 通用查询结果（各数据库适配组件的 Query() 统一返回此类型）
     struct QueryResult
     {
         bool ok = false;                    ///< SQL 是否执行成功（空结果集也算成功）

@@ -1,10 +1,10 @@
 /// @file        smoke.cpp
-/// @brief       冒烟测试：验证“头文件 + 链接库”这一层可以正常使用
+/// @brief       冒烟测试：MySQL 适配组件 + 通用连接池（不连库）
 /// @author      jyoushitou
 /// @date        2026-10-24
 /// @copyright   Copyright (c) 2026
 
-#include "MySQL_Pool.h"
+#include "DbPool.h"
 #include "MySQL_Connection.h"
 
 #include <cstdio>
@@ -24,7 +24,7 @@ namespace
 
 int main()
 {
-    // 1) 单条连接对象：不连库也能构造/析构，且状态正确
+    // 1) MySQL 单连接：不连库也能构造/析构，且状态正确
     {
         Sql::Connection conn(true);
 
@@ -46,28 +46,23 @@ int main()
         }
     }
 
-    // 2) 连接池单例：不 init 就不会启动监控线程，可以安全地验证等待队列
-    Sql::MySQLPool* pool = Sql::MySQLPool::GetConnectionPool();
-    if (pool == nullptr)
-    {
-        return Fail("GetConnectionPool() returned null");
-    }
-    if (pool->WaitQueueSize() != 0)
+    // 2) 通用连接池：未 init 时等待队列可用，shutdown 可安全清理
+    Sql::DbPool pool;
+    if (pool.WaitQueueSize() != 0)
     {
         return Fail("wait queue should start empty");
     }
 
-    bool accepted = pool->WaitForConnection([](Sql::Connection*) {});
+    const bool accepted = pool.WaitForConnection([](Sql::IConnection*) {});
     if (!accepted)
     {
         return Fail("WaitForConnection() rejected an empty queue request");
     }
-    if (pool->WaitQueueSize() != 1)
+    if (pool.WaitQueueSize() != 1)
     {
         return Fail("WaitQueueSize() did not reflect the queued callback");
     }
-
-    if (!pool->shutdown())
+    if (!pool.shutdown())
     {
         return Fail("shutdown() failed on an idle pool");
     }

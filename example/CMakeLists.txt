@@ -1,7 +1,7 @@
 # ============================================================================
 # example/CMakeLists.txt —— 演示程序 + 冒烟测试（统一放在 example/ 目录）
 #   dbpool_demo              独立演示程序（DBPOOL_BUILD_EXAMPLE + dbpool_mysql）
-#   dbpool_smoke             MySQL 兼容接口 / 公共层（DBPOOL_BUILD_TESTS + dbpool_mysql）
+#   dbpool_smoke             MySQL 适配组件 + 通用连接池（DBPOOL_BUILD_TESTS + dbpool_mysql）
 #   dbpool_sqlite_smoke      SQLite 单连接真实读写（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_pool_smoke        DbPool 通用连接池（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_postgresql_smoke  PostgreSQL 单连接链接与未连接状态（DBPOOL_BUILD_TESTS + dbpool_postgresql）
@@ -48,7 +48,7 @@ endif()
 
 if(DBPOOL_BUILD_TESTS)
     if(TARGET dbpool_mysql)
-        # MySQL 兼容接口（不连库）
+        # MySQL 适配组件 + 通用连接池（不连库）
         add_executable(dbpool_smoke smoke.cpp)
         target_link_libraries(dbpool_smoke PRIVATE dbpool_mysql)
         dbpool_copy_runtime(dbpool_smoke)

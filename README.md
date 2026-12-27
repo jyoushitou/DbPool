@@ -2,7 +2,7 @@
 
 > 1 个不依赖任何数据库客户端的通用连接池核心组件（`dbpool` / `dbpool::core`），
 > 加上 MySQL / SQLite / PostgreSQL / SQL Server 四个可独立安装的适配组件；只装自己用到的数据库即可。
-> 原有 MySQLPool 继续供 RPC 微服务使用。
+> RPC 微服务同样直接使用通用 `Sql::DbPool` 与 MySQL 适配组件。
 
 ![C++](https://img.shields.io/badge/C++-17-%2300599C?style=flat-square&logo=c%2B%2B)
 ![MySQL](https://img.shields.io/badge/MySQL-8-%234479A1?style=flat-square&logo=mysql)
@@ -31,11 +31,9 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   ODBC C API 建立连接并执行 SQL。
 - **通用连接池**（`source/include/DbPool.h` / `source/body/DbPool.cpp`）：`Sql::DbPool` 完成预创建、
   等待队列、空闲回收与 Ping 失败重建；`init(config, factory)` 的连接工厂用来创建各后端 `Connection`。
-- **MySQLPool**（`MySQL/include/MySQL_Pool.h`）：保留原 API，内部把连接池逻辑委托给 `Sql::DbPool`。
-- **RPC 微服务**（`source/`）：继续使用 MySQLPool / MySQL 连接，通过 TCP + Protobuf 提供服务。
+- **RPC 微服务**（`source/`）：使用 `Sql::DbPool` 创建连接池，通过 MySQL 适配组件提供连接，经 TCP + Protobuf 提供服务。
 
-> 旧名字 `Sql::Connection` 是 `Sql::MySQL::Connection` 的 `using` 别名；`Sql::MySQLPool`、
-> `Sql::MySQLTask` 保持原名。
+> 旧名字 `Sql::Connection` 是 `Sql::MySQL::Connection` 的 `using` 别名。
 
 ---
 
@@ -52,7 +50,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
                        Sql::SQLServer::Connection（ODBC）
                          SQLDriverConnect / SQLExecDirect
 
-   Sql::DbPool（source/include/DbPool.h）← Sql::MySQLPool → source/ MySQL RPC 微服务
+   Sql::DbPool（source/include/DbPool.h）+ MySQL 适配组件 → source/ MySQL RPC 微服务
 ```
 
 ---
@@ -80,9 +78,9 @@ DbPool/
 │   │   ├── IConnection.h              # 连接抽象与公共元数据
 │   │   └── QueryResult.h              # 通用查询结果
 │   └── source/IConnection.cpp         # 公共元数据实现
-├── MySQL/                             # ★ MySQL 单连接 + 原有 MySQLPool
-│   ├── include/                       # MySQL_Connection.h / MySQL_Pool.h
-│   └── source/                        # MySQL_Connection.cpp / MySQL_Pool.cpp
+├── MySQL/                             # ★ MySQL 单连接（适配组件）
+│   ├── include/                       # MySQL_Connection.h
+│   └── source/                        # MySQL_Connection.cpp
 ├── SQLite/                            # ★ SQLite 单连接
 │   ├── include/                       # SQLite_Connection.h
 │   └── source/                        # SQLite_Connection.cpp
@@ -235,7 +233,7 @@ cmake --install build --config Release --prefix D:/sdk/dbpool
 | 组件名 | CMake 目标 | 内容 | 额外依赖 |
 | ------ | ---------- | ---- | -------- |
 | `dbpool` | `dbpool::core` | 通用连接池 / `IConnection` / `QueryResult` | 仅 Utils、Threads |
-| `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 + MySQLPool 兼容接口 | MySQL 客户端 |
+| `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 | MySQL 客户端 |
 | `dbpool-sqlite` | `dbpool::sqlite` | SQLite 单连接 | sqlite3 |
 | `dbpool-postgresql` | `dbpool::postgresql` | PostgreSQL 单连接 | libpq |
 | `dbpool-sqlserver` | `dbpool::sqlserver` | SQL Server ODBC 单连接 | ODBC |
@@ -341,6 +339,49 @@ if (sqlServer.Connect(sqlServerConfig))
 `columns` 是列名，`rows` 是 `std::optional<std::string>` 的二维数组（SQL NULL 对应 `std::nullopt`）。
 SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 
+### 通用连接池用法
+
+`Sql::DbPool` 不绑定具体数据库。通过 `init(config, factory)` 传入连接工厂即可接入任意适配组件的连接，
+下面以 MySQL 为例（其他适配组件同理，只需替换连接类型和配置）：
+
+```cpp
+#include "DbPool.h"
+#include "MySQL_Connection.h"
+
+Sql::MySQL::Config connectionConfig;
+connectionConfig.host = "127.0.0.1";
+connectionConfig.user = "root";
+connectionConfig.password = "secret";
+connectionConfig.database = "test";
+
+Sql::DbPool::Config poolConfig;
+poolConfig.initSize = 2;
+poolConfig.maxSize = 8;
+poolConfig.idleTimeoutSeconds = 60;
+poolConfig.waitQueueMax = 100;
+
+Sql::DbPool pool;
+if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::IConnection*
+    {
+        auto* conn = new Sql::MySQL::Connection(tempConnect);
+        if (!conn->Connect(connectionConfig))
+        {
+            delete conn;
+            return nullptr;
+        }
+        return conn;
+    }))
+{
+    Sql::IConnection* conn = pool.GetConnection();
+    if (conn != nullptr)
+    {
+        Sql::QueryResult result = conn->Query("SELECT 1;");
+        pool.ReConnection(conn);
+    }
+    pool.shutdown();
+}
+```
+
 ### 常用参数
 
 | 选项 | 默认 | 说明 |
@@ -360,10 +401,10 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 
 ## 🔑 关键实现
 
-### MySQLPool 核心流程（原有，仅 MySQL）
+### DbPool 核心流程
 
-SQLite / PostgreSQL / SQL Server 只提供上面的单连接对象，没有各自专用的连接池；可以通过
-`Sql::DbPool::init(config, factory)` 传入连接工厂，复用通用连接池。
+MySQL / SQLite / PostgreSQL / SQL Server 适配组件都只提供单连接对象；通过
+`Sql::DbPool::init(config, factory)` 传入连接工厂即可复用通用连接池。
 
 ```
 获取连接 GetConnection()
