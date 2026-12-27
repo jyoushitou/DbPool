@@ -1,18 +1,26 @@
 # ============================================================================
 # ports/dbpool/portfile.cmake —— dbpool 的 vcpkg 覆盖端口
 #
+# dbpool 安装为 1 + n 个 CMake 组件：
+#   · dbpool              核心连接池（永久安装，不依赖任何数据库客户端）
+#   · dbpool-mysql        feature: mysql
+#   · dbpool-sqlite       feature: sqlite
+#   · dbpool-postgresql   feature: postgresql
+#   · dbpool-sqlserver    feature: sqlserver
+#
 # 本地安装（可直接使用当前工作区源码，未提交也能装）：
-#   vcpkg install dbpool:x64-windows --overlay-ports=<本仓库>/ports
+#   vcpkg install "dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports
 #
 # 其他工程引用：
-#   vcpkg.json  ->  "dependencies": ["dbpool"]
+#   vcpkg.json  ->  "dependencies": [ { "name": "dbpool", "features": ["mysql"] } ]
 #   CMakeLists  ->  find_package(dbpool CONFIG REQUIRED)
-#                   target_link_libraries(app PRIVATE dbpool::dbpool)
+#                   find_package(dbpool-mysql CONFIG REQUIRED)
+#                   target_link_libraries(app PRIVATE dbpool::mysql)
 #
 # 若要发布到自己的注册表，请把下面的“本地源码”分支删掉，改为
 # vcpkg_from_git/vcpkg_from_github 并固定 REF（当前占位为仓库提交号）。
 # ============================================================================
-set(_local_source "${CURRENT_PORT_DIR}/../../..")
+set(_local_source "${CURRENT_PORT_DIR}/../..")
 
 if(EXISTS "${_local_source}/Common/include/IConnection.h")
     # 覆盖端口调试：直接使用本仓库工作区
@@ -33,21 +41,49 @@ else()
     set(_dbpool_shared OFF)
 endif()
 
+# 只有显式启用的 feature 才会去查找对应数据库客户端
+foreach(_dbpool_adapter IN ITEMS mysql sqlite postgresql sqlserver)
+    if(_dbpool_adapter IN_LIST FEATURES)
+        set(_dbpool_build_${_dbpool_adapter} ON)
+    else()
+        set(_dbpool_build_${_dbpool_adapter} OFF)
+    endif()
+endforeach()
+
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
         -DDBPOOL_BUILD_SHARED=${_dbpool_shared}
-        -DDBPOOL_BUILD_BUNDLE=OFF
         -DDBPOOL_BUILD_TESTS=OFF
+        -DDBPOOL_BUILD_EXAMPLE=OFF
         -DDBPOOL_BUILD_MYSQL_SERVICE=OFF
-        -DDBPOOL_BUNDLE_WITH_MYSQL=OFF
-    MAYBE_UNUSED_VARIABLES
-        DBPOOL_BUILD_BUNDLE
-        DBPOOL_BUNDLE_WITH_MYSQL)
+        -DDBPOOL_BUILD_MYSQL=${_dbpool_build_mysql}
+        -DDBPOOL_BUILD_SQLITE=${_dbpool_build_sqlite}
+        -DDBPOOL_BUILD_POSTGRESQL=${_dbpool_build_postgresql}
+        -DDBPOOL_BUILD_SQLSERVER=${_dbpool_build_sqlserver})
 
 vcpkg_cmake_install()
 
-# 把 lib/cmake/dbpool 移到 share/dbpool（同时修正绝对路径）
+# 各适配组件配置：lib/cmake/dbpool-<库> -> share/dbpool-<库>
+# 先保留 lib/cmake 父目录，最后由核心组件的 fixup 统一清理，避免删掉尚未搬迁的适配组件配置。
+if(_dbpool_build_mysql)
+    vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/dbpool-mysql PACKAGE_NAME dbpool-mysql
+        DO_NOT_DELETE_PARENT_CONFIG_PATH)
+endif()
+if(_dbpool_build_sqlite)
+    vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/dbpool-sqlite PACKAGE_NAME dbpool-sqlite
+        DO_NOT_DELETE_PARENT_CONFIG_PATH)
+endif()
+if(_dbpool_build_postgresql)
+    vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/dbpool-postgresql PACKAGE_NAME dbpool-postgresql
+        DO_NOT_DELETE_PARENT_CONFIG_PATH)
+endif()
+if(_dbpool_build_sqlserver)
+    vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/dbpool-sqlserver PACKAGE_NAME dbpool-sqlserver
+        DO_NOT_DELETE_PARENT_CONFIG_PATH)
+endif()
+
+# 核心组件配置：lib/cmake/dbpool -> share/dbpool；此时父目录下只剩它，fixup 会一并清理空的 lib/cmake
 vcpkg_cmake_config_fixup(CONFIG_PATH lib/cmake/dbpool)
 
 vcpkg_copy_pdbs()

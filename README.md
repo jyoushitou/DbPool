@@ -1,6 +1,8 @@
-# DbPool — MySQL 连接池 + 多数据库单连接封装
+# DbPool — 通用数据库连接池核心 + 可插拔数据库适配组件（1 + n）
 
-> 通用单连接接口 + MySQL / SQLite / PostgreSQL / SQL Server 四个 C API 连接封装；原有 MySQLPool 继续供 RPC 微服务使用。
+> 1 个不依赖任何数据库客户端的通用连接池核心组件（`dbpool` / `dbpool::core`），
+> 加上 MySQL / SQLite / PostgreSQL / SQL Server 四个可独立安装的适配组件；只装自己用到的数据库即可。
+> 原有 MySQLPool 继续供 RPC 微服务使用。
 
 ![C++](https://img.shields.io/badge/C++-17-%2300599C?style=flat-square&logo=c%2B%2B)
 ![MySQL](https://img.shields.io/badge/MySQL-8-%234479A1?style=flat-square&logo=mysql)
@@ -17,6 +19,9 @@
 DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封装**和一个以 `IConnection` 为抽象、
 通过连接工厂接入具体后端的**通用连接池 `DbPool`**，只对数据库官方 C API 做薄封装：
 
+- **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `IConnection` / `QueryResult`，不依赖任何
+  数据库客户端；`dbpool-mysql`、`dbpool-sqlite`、`dbpool-postgresql`、`dbpool-sqlserver`
+  各自是独立的 CMake 组件与链接目标，只依赖对应数据库的客户端库。
 - **通用层**（[Common/include](Common/include)）：`Sql::IConnection` 约定
   `Ping / QueryNoReturn / Query` 以及临时连接标记、最后使用时间；`Sql::QueryResult` 提供
   与数据库无关的 `columns + rows` 结果。
@@ -55,6 +60,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 ## ✨ 功能特性
 
 - 🗄️ **通用连接池 DbPool** — 以 `IConnection` 和连接工厂为接口，完成预创建、等待队列限流、空闲回收与 Ping 失败重建
+- 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
 - 🔌 **通用单连接接口** — `IConnection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
 - 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（列名、行、NULL、错误信息）
@@ -87,8 +93,8 @@ DbPool/
 │   ├── include/                       # SQLServer_Connection.h
 │   └── source/                        # SQLServer_Connection.cpp
 ├── example/                           # 演示程序与测试（dbpool_demo / dbpool_smoke / sqlite_smoke / postgresql_smoke / sqlserver_smoke / dbpool_pool_smoke）
-├── cmake/                             # DbPoolLibrary.cmake / 查找模块 / 包配置 / 打包脚本
-├── ports/dbpool/                      # vcpkg 覆盖端口
+├── cmake/                             # DbPoolLibrary.cmake / 查找模块 / 1+n 组件配置模板
+├── ports/dbpool/                      # vcpkg 覆盖端口（features: mysql/sqlite/postgresql/sqlserver）
 ├── source/                            # MySQL RPC 微服务（可选目标）
 │   ├── main.cpp                       # 服务入口（默认端口 60908）
 │   ├── include/SQLWork.h              # RPC 业务声明
@@ -137,20 +143,34 @@ message sql_init {
 
 ### 依赖
 
+**核心组件（必需）**
+
 - C++17 编译器
-- MySQL 8.0（含 `include/mysql.h` 与 `lib/libmysql.lib`）
-- vcpkg 包 `jyoushitou-utils`（导入目标 `jyoushitou::Utils`）—— 统一的日志/IO 组件
-- vcpkg 包 `sqlite3`（导入目标 `unofficial::sqlite3::sqlite3`）—— SQLite 后端，默认参与构建
-- `libpq` —— PostgreSQL 后端；找不到时 CMake 自动跳过该后端，需要时执行 `vcpkg install libpq:x64-windows`
-- **ODBC SDK + SQL Server ODBC 驱动** —— SQL Server 后端；Windows SDK 自带 `sql.h` / `sqlext.h` /
+- vcpkg 组件 `jyoushitou-utils`（导入目标 `jyoushitou::Utils`）—— 统一的日志/IO 组件
+- 核心组件 `dbpool` 不依赖任何数据库客户端，**只使用通用连接池时不需要安装任何数据库**
+
+**数据库适配组件（按需选择，至少安装一个才能连接数据库）**
+
+- MySQL 适配：MySQL 8.0 客户端（含 `include/mysql.h` 与 `lib/libmysql.lib`），或 vcpkg 的 `libmysql` 端口
+- SQLite 适配：vcpkg 组件 `sqlite3`（导入目标 `unofficial::sqlite3::sqlite3`）
+- PostgreSQL 适配：`libpq`（如 `vcpkg install libpq:x64-windows`）
+- SQL Server 适配：ODBC SDK + SQL Server ODBC 驱动；Windows SDK 自带 `sql.h` / `sqlext.h` /
   `odbc32.lib`，运行时需要安装 Microsoft ODBC Driver 17/18 for SQL Server（或通过 `connectionString` 指定其他 ODBC 驱动）
 - 仅微服务目标还需要：`jyoushitou-commonnet`（导入目标 `jyoushitou::Net::Server`，内部依赖 Boost.Asio）、`protobuf`（含 protoc）、仓库外的 `ThreadPool` 头文件与 `.proto` 协议源文件
 
 ```bash
+# 公共依赖
 vcpkg install jyoushitou-utils:x64-windows --overlay-ports=<Utils仓库>/ports
-vcpkg install sqlite3:x64-windows
-# PostgreSQL 后端需要时：
-vcpkg install libpq:x64-windows
+
+# 按需安装数据库客户端（示例：只用 MySQL；系统已装 MySQL 客户端时可跳过）
+vcpkg install libmysql:x64-windows
+# 其他适配按需：sqlite3 / libpq；SQL Server 使用系统 ODBC SDK
+
+# 或者直接安装本仓库端口，用 features 选择需要的适配组件：
+vcpkg install "dbpool[mysql]:x64-windows" ^
+  --overlay-ports=<本仓库>/ports ^
+  --overlay-ports=<Utils仓库>/ports
+# 组合示例：dbpool[mysql,sqlite]、dbpool[postgresql]、dbpool[sqlserver]
 
 # 需要构建 RPC 微服务时：
 vcpkg install jyoushitou-commonnet:x64-windows ^
@@ -165,12 +185,19 @@ cmake -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
+默认会分别尝试查找四种数据库客户端，并自动跳过未安装的适配组件；也可以显式只构建需要的适配组件，例如只用 MySQL：
+
+```bash
+cmake -B build -G "Visual Studio 18 2026" -A x64 -DDBPOOL_BUILD_SQLITE=OFF -DDBPOOL_BUILD_POSTGRESQL=OFF -DDBPOOL_BUILD_SQLSERVER=OFF
+```
+
 产物：
 
-- `build/Release/dbpool.lib` + `dbpool.dll`（Linux 为 `libdbpool.so`）
-- `build/example/Release/dbpool_demo.exe` —— **独立可运行的演示程序**
-- `build/dbpool-1.0.0/` —— 扁平交付目录：头文件（复制）+ 库（编译产物）在同一个文件夹
-- `DBPOOL_BUILD_TESTS=ON` 时，`dbpool_smoke` / `dbpool_sqlite_smoke` / `dbpool_pool_smoke` / `dbpool_postgresql_smoke` / `dbpool_sqlserver_smoke` 也统一放在 `build/example/Release/`，可运行 `ctest --test-dir build -C Release`
+- `build/Release/dbpool_core.lib` + `dbpool_core.dll` —— 核心连接池（Linux 为 `libdbpool_core.so`）
+- `build/Release/dbpool_mysql.lib` + `dbpool_mysql.dll` —— MySQL 适配组件；其他已构建的适配组件为
+  `dbpool_sqlite` / `dbpool_postgresql` / `dbpool_sqlserver`（各自独立 DLL / 静态库）
+- `build/example/Release/dbpool_demo.exe` —— **独立可运行的演示程序**（仅当 MySQL 适配组件已构建）
+- `DBPOOL_BUILD_TESTS=ON` 时，`dbpool_smoke` / `dbpool_sqlite_smoke` / `dbpool_pool_smoke` / `dbpool_postgresql_smoke` / `dbpool_sqlserver_smoke`（对应的适配组件已构建时）也统一放在 `build/example/Release/`，可运行 `ctest --test-dir build -C Release`
 
 ### 运行
 
@@ -197,52 +224,56 @@ build/example/Release/dbpool_demo.exe
 
 ## 📦 dbpool 组件用法
 
-### 方式一：扁平目录（复制即用）
-
-`build/dbpool-1.0.0/` 里是头文件与库，整目录拷走即可（公共头文件平铺，`/I.` 即可包含）：
-
-```
-build/dbpool-1.0.0/
-├── IConnection.h / QueryResult.h / DbPool.h                 # 通用单连接接口、查询结果与连接池
-├── MySQL_Pool.h / MySQL_Connection.h                        # MySQL 连接与原有连接池
-├── SQLite_Connection.h                                      # SQLite 单连接
-├── PostgreSQL_Connection.h                                  # PostgreSQL 单连接
-├── SQLServer_Connection.h                                   # SQL Server 单连接（ODBC C API）
-├── dbpool.lib / dbpool.dll              # 编译产物
-├── Utils.h / Exit.h / Out.h / Utils.lib / Utils.dll   # 依赖组件（随包附带）
-├── Out/ File/ ServiceID/ Time/          # Utils 子目录头文件（与 Utils.h 一起使用）
-├── mysql.h / ... / mysql/               # MySQL 客户端头文件
-├── libmysql.lib / libmysql.dll
-└── README.txt                           # 目录内自带用法说明
-```
-
-```bat
-cl /std:c++17 /EHsc /I. demo.cpp /link dbpool.lib libmysql.lib Utils.lib
-```
-
-使用 SQLite 后端时还需要链接交付目录中的 `sqlite3.lib`（并带上对应的 `sqlite3.dll`）。
-使用 SQL Server 后端时链接系统的 `odbc32.lib`（Linux 使用 unixODBC 的 `odbc` 库）。
-
-### 方式二：CMake 安装后 `find_package`
+### 方式一：CMake 安装后 `find_package`（核心 + 适配组件）
 
 ```bash
 cmake --install build --config Release --prefix D:/sdk/dbpool
 ```
 
+安装后是 1 + n 个 CMake 组件（位于 `lib/cmake/<组件名>/`）：
+
+| 组件名 | CMake 目标 | 内容 | 额外依赖 |
+| ------ | ---------- | ---- | -------- |
+| `dbpool` | `dbpool::core` | 通用连接池 / `IConnection` / `QueryResult` | 仅 Utils、Threads |
+| `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 + MySQLPool 兼容接口 | MySQL 客户端 |
+| `dbpool-sqlite` | `dbpool::sqlite` | SQLite 单连接 | sqlite3 |
+| `dbpool-postgresql` | `dbpool::postgresql` | PostgreSQL 单连接 | libpq |
+| `dbpool-sqlserver` | `dbpool::sqlserver` | SQL Server ODBC 单连接 | ODBC |
+
 ```cmake
+# 只使用通用连接池（不引入任何数据库客户端）
 find_package(dbpool CONFIG REQUIRED)
-target_link_libraries(app PRIVATE dbpool::dbpool)
+target_link_libraries(app PRIVATE dbpool::core)
+
+# 只用 MySQL：适配组件会传递依赖 dbpool::core 和 MySQL 客户端
+find_package(dbpool-mysql CONFIG REQUIRED)
+target_link_libraries(app PRIVATE dbpool::mysql)
+
+# 按需加其他适配组件，例如 SQLite：
+# find_package(dbpool-sqlite CONFIG REQUIRED)
+# target_link_libraries(app PRIVATE dbpool::sqlite)
 ```
 
-### 方式三：vcpkg 覆盖端口
+> 只构建/安装需要的适配组件时，在配置阶段关闭其他 `DBPOOL_BUILD_<库>` 选项即可；
+> 未构建的适配组件不会安装其配置与库。
+> 安装前缀之外还需要让 CMake 找到 `jyoushitou-utils`（例如使用 vcpkg toolchain，或把 vcpkg 的
+> `installed/<triplet>` 加入 `CMAKE_PREFIX_PATH`）；各适配组件所需的数据库客户端也由对应组件配置自动查找。
+
+### 方式二：vcpkg 覆盖端口
 
 ```bash
-vcpkg install dbpool:x64-windows ^
-  --overlay-ports=<本仓库>/ports ^
-  --overlay-ports=<Utils仓库>/ports
+vcpkg install "dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports --overlay-ports=<Utils仓库>/ports
 ```
 
+> `dbpool` 基础端口只安装核心连接池，不拉取任何数据库客户端；数据库适配通过 features 选择：
+> `mysql` / `sqlite` / `postgresql` / `sqlserver`（可组合，如 `dbpool[mysql,sqlite]`）。
+> 清单模式可写 `"dependencies": [{ "name": "dbpool", "features": ["mysql"] }]`。
+> 安装后分别 `find_package(dbpool CONFIG REQUIRED)` 与 `find_package(dbpool-mysql CONFIG REQUIRED)`
+> 即可使用 `dbpool::core` 与 `dbpool::mysql`；其他适配组件同理（`dbpool-sqlite` 等）。
+
 ### 单连接用法
+
+以下示例按实际使用的数据库引入对应适配组件头文件，并在 CMake 中链接对应适配组件目标。
 
 ```cpp
 #include "SQLite_Connection.h"
@@ -315,16 +346,13 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 | 选项 | 默认 | 说明 |
 | ---- | ---- | ---- |
 | `DBPOOL_BUILD_SHARED` | `ON` | `ON` 动态库；`OFF` 静态库 |
-| `DBPOOL_BUILD_EXAMPLE` | `ON` | 构建独立演示程序 `dbpool_demo` |
+| `DBPOOL_BUILD_EXAMPLE` | `ON` | 构建独立演示程序 `dbpool_demo`（需要 MySQL 适配组件） |
 | `DBPOOL_BUILD_TESTS` | `OFF` | 构建冒烟测试 |
-| `DBPOOL_BUILD_BUNDLE` | `ON` | 生成扁平交付目录 |
-| `DBPOOL_BUNDLE_DIR` | `<build>/dbpool-<版本>` | 交付目录位置 |
-| `DBPOOL_BUNDLE_WITH_MYSQL` | `ON` | 交付目录附带 MySQL 客户端头文件/库 |
-| `DBPOOL_BUNDLE_WITH_UTILS` | `ON` | 交付目录附带 `jyoushitou-utils` 的完整头文件树/库 |
-| `DBPOOL_BUILD_MYSQL_SERVICE` | `OFF` | 构建 RPC 微服务 |
-| `DBPOOL_BUILD_SQLITE` | `ON` | 构建 SQLite 单连接封装（需要 `unofficial-sqlite3`） |
-| `DBPOOL_BUILD_POSTGRESQL` | `ON` | 尝试构建 PostgreSQL 单连接封装；找不到 libpq 时自动跳过 |
-| `DBPOOL_BUILD_SQLSERVER` | `ON` | 构建 SQL Server（ODBC）单连接封装；找不到 ODBC SDK 时自动跳过 |
+| `DBPOOL_BUILD_MYSQL` | `ON` | 构建 MySQL 适配组件 `dbpool-mysql`；找不到客户端时自动跳过 |
+| `DBPOOL_BUILD_SQLITE` | `ON` | 构建 SQLite 适配组件 `dbpool-sqlite`；找不到 `unofficial-sqlite3` 时自动跳过 |
+| `DBPOOL_BUILD_POSTGRESQL` | `ON` | 尝试构建 PostgreSQL 适配组件 `dbpool-postgresql`；找不到 libpq 时自动跳过 |
+| `DBPOOL_BUILD_SQLSERVER` | `ON` | 构建 SQL Server 适配组件 `dbpool-sqlserver`（ODBC）；找不到 ODBC SDK 时自动跳过 |
+| `DBPOOL_BUILD_MYSQL_SERVICE` | `OFF` | 构建 RPC 微服务（需要 MySQL 适配组件） |
 | `DBPOOL_COMMON_DIR` | 自动查找 | 微服务：含 `ThreadPool/include/ThreadPool.h` 的公共组件目录 |
 | `DBPOOL_PROTO_SOURCE_DIR` | 自动查找 | 微服务：含 `Common.proto` / `MySQL.proto` / `User.proto` 的目录 |
 
@@ -361,6 +389,7 @@ SQLite / PostgreSQL / SQL Server 只提供上面的单连接对象，没有各�
 ## 📋 TODO
 
 - [x] 拆出通用单连接接口，并封装 MySQL / SQLite / PostgreSQL / SQL Server 四个 C API 单连接
+- [x] 拆分为 1 + n 个组件：通用连接池核心组件 `dbpool::core` + 按需数据库适配组件（vcpkg 通过 features 选择）
 - [x] 微服务源码迁移到 vcpkg 的 `jyoushitou-utils` / `jyoushitou-commonnet` 新接口（微服务目标仍为可选项）
 - [ ] `ThreadPool` 也拆分为独立 vcpkg 组件，并让微服务默认参与构建
 - [ ] 更多业务类型支持（注册、登录、设备管理等）

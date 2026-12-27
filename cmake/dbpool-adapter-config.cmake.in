@@ -1,0 +1,16 @@
+@PACKAGE_INIT@
+
+# ============================================================================
+# dbpool 数据库适配组件的 CMake 配置（由 dbpool 根工程生成）
+#
+# 每个适配组件只依赖：
+#   · dbpool 核心组件（dbpool::core）
+#   · 该数据库自己的客户端库
+# ============================================================================
+
+include(CMakeFindDependencyMacro)
+
+find_dependency(dbpool CONFIG)
+@DBPOOL_ADAPTER_DEPENDENCY_FIND@
+
+include("${CMAKE_CURRENT_LIST_DIR}/@DBPOOL_ADAPTER_TARGETS_FILE@")

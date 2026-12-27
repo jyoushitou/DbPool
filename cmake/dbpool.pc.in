@@ -4,8 +4,8 @@ libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
 includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
 
 Name: dbpool
-Description: MySQL 连接池组件（C++17，头文件 + 链接库）
+Description: 通用数据库连接池核心组件（C++17，头文件 + 链接库）
 Version: @DBPOOL_VERSION@
-Libs: -L${libdir} -ldbpool
+Libs: -L${libdir} -ldbpool_core
 Libs.private: @DBPOOL_PC_PRIVATE_LIBS@
 Cflags: -I${includedir}

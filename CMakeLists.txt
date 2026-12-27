@@ -42,21 +42,21 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     endif()
 endif()
 
-# 本项目依赖用 vcpkg 经典模式安装（jyoushitou-utils / libmysql 等），因此显式关闭清单模式：
+# 本项目依赖用 vcpkg 经典模式安装（jyoushitou-utils 及各数据库客户端），因此显式关闭清单模式：
 # 否则若仓库根目录出现 vcpkg.json，vcpkg 会改用 <build>/vcpkg_installed 安装目录，
 # 导致已安装的全局包全部“不可见”（甚至被判定为多余而卸载）。
 set(VCPKG_MANIFEST_MODE OFF CACHE BOOL "关闭 vcpkg 清单模式，复用全局已安装目录")
 
 project(dbpool
     VERSION 1.0.0
-    DESCRIPTION "MySQL connection pool component (header + lib, vcpkg friendly)"
+    DESCRIPTION "Generic connection pool core + pluggable database adapters (C++17, vcpkg friendly)"
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# 组件版本（包配置 / pkg-config / 交付目录共用）
+# 组件版本（CMake 配置 / pkg-config 共用）
 set(DBPOOL_VERSION "${PROJECT_VERSION}")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -73,33 +73,27 @@ endif()
 # 选项
 # ============================================================
 option(DBPOOL_BUILD_SHARED "构建动态库（.dll/.so）；OFF 则构建静态库" ON)
-option(DBPOOL_BUILD_BUNDLE "生成扁平交付目录（.h 与 .lib/.so 同目录，复制即用）" ON)
-option(DBPOOL_BUNDLE_WITH_MYSQL "把 MySQL 客户端头文件/DLL/导入库一并放进交付目录" ON)
-option(DBPOOL_BUNDLE_WITH_UTILS "把 Utils 组件的头文件/库一并放进交付目录" ON)
 option(DBPOOL_BUILD_TESTS "构建冒烟测试（验证头文件 + 库可正常链接）" OFF)
 option(DBPOOL_BUILD_EXAMPLE "构建独立可运行的演示程序 dbpool_demo" ON)
 option(DBPOOL_BUILD_MYSQL_SERVICE "同时构建 MySQL RPC 微服务（需要 vcpkg 的 jyoushitou-commonnet 以及外部 proto / ThreadPool）" OFF)
+option(DBPOOL_BUILD_MYSQL "构建 MySQL 适配组件（需要 MySQL 客户端；找不到时跳过）" ON)
 option(DBPOOL_BUILD_SQLITE "构建 SQLite 连接后端（需要 vcpkg 的 sqlite3）" ON)
 option(DBPOOL_BUILD_POSTGRESQL "构建 PostgreSQL 连接后端（需要 libpq；找不到时跳过）" ON)
 option(DBPOOL_BUILD_SQLSERVER "构建 SQL Server 连接后端（ODBC C API；需要系统 ODBC SDK/驱动）" ON)
 
-set(DBPOOL_BUNDLE_DIR "${CMAKE_BINARY_DIR}/dbpool-${PROJECT_VERSION}"
-    CACHE PATH "扁平交付目录（.h 与 .lib/.so 同目录），默认在构建目录内，不污染源码树")
-
 # ============================================================
-# 依赖：MySQL 客户端（系统安装 或 vcpkg 的 libmysql 端口）
-#       Utils（vcpkg 独立组件 jyoushitou-utils，目标 jyoushitou::Utils）
-#       SQLite / PostgreSQL / SQL Server 连接的依赖在 cmake/DbPoolLibrary.cmake 内按选项查找
-# 在根目录先查找一次：导入目标创建后，子目录（example / source）都能直接引用；
-# 交付目录打包时也复用这些变量。
+# 依赖：只强制 Utils（vcpkg 独立组件 jyoushitou-utils，目标 jyoushitou::Utils）。
+#       各数据库客户端（MySQL / SQLite / PostgreSQL / ODBC）在
+#       cmake/DbPoolLibrary.cmake 内按 DBPOOL_BUILD_<库> 选项分别查找：
+#       核心组件 dbpool_core 不依赖任何数据库客户端，未启用或未安装的数据库
+#       不会参与构建，也不会被安装。
 # ============================================================
-find_package(MySQLClient REQUIRED)
 find_package(jyoushitou-utils CONFIG REQUIRED)
 
 message(STATUS "Utils 组件: jyoushitou-utils（目标 jyoushitou::Utils）")
 
 # ============================================================
-# dbpool 库目标、安装导出与扁平交付
+# dbpool 核心 / 数据库适配库目标与安装导出（1 + n 个 CMake 组件）
 # 源码直接来自根目录 Common / MySQL / SQLite / PostgreSQL / SQLServer
 # ============================================================
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DbPoolLibrary.cmake")
@@ -132,10 +126,10 @@ endif()
 
 message(STATUS "")
 message(STATUS "  dbpool ${PROJECT_VERSION} 构建配置")
-message(STATUS "    MySQL 客户端 : ${MySQLClient_INCLUDE_DIR} (${MySQLClient_VERSION})")
 message(STATUS "    库类型       : ${_dbpool_linkage_display}")
+message(STATUS "    核心组件     : dbpool::core（无数据库客户端依赖）")
+message(STATUS "    适配组件     : MySQL=${DBPOOL_HAS_MYSQL} SQLite=${DBPOOL_HAS_SQLITE} PostgreSQL=${DBPOOL_HAS_POSTGRESQL} SQLServer=${DBPOOL_HAS_SQLSERVER}")
 message(STATUS "    安装前缀     : ${CMAKE_INSTALL_PREFIX}")
-message(STATUS "    扁平交付目录 : ${DBPOOL_BUNDLE_DIR}")
 message(STATUS "    构建命令     : cmake --build <build-dir>")
 message(STATUS "    安装命令     : cmake --install <build-dir> [--prefix <dir>]")
 message(STATUS "")

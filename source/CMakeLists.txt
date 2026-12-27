@@ -2,7 +2,7 @@
 # source/CMakeLists.txt —— MySQL RPC 微服务（可选目标）
 #
 # 依赖：
-#   · 本仓库的 dbpool 组件
+#   · 本仓库的 dbpool_mysql（MySQL 适配组件，传递依赖 dbpool_core）
 #   · vcpkg：jyoushitou-utils（日志 / 退出）、jyoushitou-commonnet（TCP 服务端）、
 #            protobuf（协议代码生成与运行时）
 #   · 仓库外：ThreadPool 头文件、.proto 协议源文件（定位失败时可用缓存变量显式指定）
@@ -100,13 +100,11 @@ find_package(Threads REQUIRED)
 # ---------------------------------------------------------------------------
 # dbpool 库目标由根目录 CMakeLists.txt 创建；现在只支持从仓库根目录整体配置
 # ---------------------------------------------------------------------------
-if(NOT TARGET dbpool)
+if(NOT TARGET dbpool_core OR NOT TARGET dbpool_mysql)
     message(FATAL_ERROR
-        "找不到 dbpool 目标：请从仓库根目录配置，并加 -DDBPOOL_BUILD_MYSQL_SERVICE=ON。")
+        "找不到 dbpool_core / dbpool_mysql 目标：请从仓库根目录配置，启用 MySQL 适配组件"
+        "（DBPOOL_BUILD_MYSQL=ON），并加 -DDBPOOL_BUILD_MYSQL_SERVICE=ON。")
 endif()
-
-# 单独配置时组件在本目录作用域之外，需要在这里重新找一次
-find_package(MySQLClient REQUIRED)
 
 # ---------------------------------------------------------------------------
 # 协议代码：按当前 vcpkg 的 protoc / 运行时版本从 .proto 重新生成
@@ -160,7 +158,7 @@ target_include_directories(dbpool_mysql_service PRIVATE
     "${_common_dir}/ThreadPool/include")
 
 target_link_libraries(dbpool_mysql_service PRIVATE
-    dbpool
+    dbpool_mysql
     dbpool_protos
     jyoushitou::Utils
     jyoushitou::Net::Server
@@ -177,25 +175,20 @@ if(MSVC)
 endif()
 
 # ---------------------------------------------------------------------------
-# 部署运行时 DLL（dbpool / Utils / MySQL 客户端）；protobuf 等由 vcpkg applocal 自动处理
+# 部署运行时 DLL（dbpool 核心 + MySQL 适配 / Utils / MySQL 客户端）；protobuf 等由 vcpkg applocal 自动处理
 # ---------------------------------------------------------------------------
 if(WIN32)
     set(_dbpool_service_dlls "$<TARGET_FILE:jyoushitou::Utils>")
     if(DBPOOL_BUILD_SHARED)
-        list(APPEND _dbpool_service_dlls "$<TARGET_FILE:dbpool>")
+        list(APPEND _dbpool_service_dlls
+            "$<TARGET_FILE:dbpool_core>"
+            "$<TARGET_FILE:dbpool_mysql>")
     endif()
     if(MySQLClient_RUNTIME_DLL AND EXISTS "${MySQLClient_RUNTIME_DLL}")
         list(APPEND _dbpool_service_dlls "${MySQLClient_RUNTIME_DLL}")
     else()
         message(STATUS "未找到 libmysql.dll，运行时请手动部署（详见 README）")
     endif()
-    if(TARGET unofficial::sqlite3::sqlite3)
-        list(APPEND _dbpool_service_dlls "$<TARGET_FILE:unofficial::sqlite3::sqlite3>")
-    endif()
-    if(TARGET PostgreSQL::PostgreSQL)
-        list(APPEND _dbpool_service_dlls "$<TARGET_FILE:PostgreSQL::PostgreSQL>")
-    endif()
-
     add_custom_command(TARGET dbpool_mysql_service POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             ${_dbpool_service_dlls} "$<TARGET_FILE_DIR:dbpool_mysql_service>"

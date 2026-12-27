@@ -1,15 +1,12 @@
 {
   "name": "dbpool",
   "version": "1.0.0",
-  "description": "多数据库连接池组件（C++17）：通用连接池层 + MySQL / SQLite / PostgreSQL 连接后端",
+  "description": "通用数据库连接池核心 + 可插拔数据库适配组件（C++17）；MySQL / SQLite / PostgreSQL / SQL Server 通过 features 按需安装",
   "homepage": "https://github.com/jyoushitou/cpp_MySQL",
   "license": "MIT",
   "supports": "!uwp",
   "dependencies": [
     "jyoushitou-utils",
-    "libmysql",
-    "sqlite3",
-    "libpq",
     {
       "name": "vcpkg-cmake",
       "host": true
@@ -18,5 +15,34 @@
       "name": "vcpkg-cmake-config",
       "host": true
     }
-  ]
+  ],
+  "features": {
+    "mysql": {
+      "description": "MySQL 适配组件（dbpool-mysql，CMake 目标 dbpool::mysql）",
+      "dependencies": [
+        "libmysql"
+      ]
+    },
+    "sqlite": {
+      "description": "SQLite 适配组件（dbpool-sqlite，CMake 目标 dbpool::sqlite）",
+      "dependencies": [
+        "sqlite3"
+      ]
+    },
+    "postgresql": {
+      "description": "PostgreSQL 适配组件（dbpool-postgresql，CMake 目标 dbpool::postgresql）",
+      "dependencies": [
+        "libpq"
+      ]
+    },
+    "sqlserver": {
+      "description": "SQL Server ODBC 适配组件（dbpool-sqlserver，CMake 目标 dbpool::sqlserver；Windows 使用系统 ODBC，其他平台使用 unixODBC）",
+      "dependencies": [
+        {
+          "name": "unixodbc",
+          "platform": "!windows"
+        }
+      ]
+    }
+  }
 }

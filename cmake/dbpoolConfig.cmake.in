@@ -1,9 +1,15 @@
 @PACKAGE_INIT@
 
 # ============================================================================
-# dbpool 的 CMake 包配置
+# dbpool 核心组件（通用连接池）的 CMake 配置
 #   用法：find_package(dbpool CONFIG REQUIRED)
-#         target_link_libraries(app PRIVATE dbpool::dbpool)
+#         target_link_libraries(app PRIVATE dbpool::core)
+#
+#   核心组件只包含 Sql::DbPool / Sql::IConnection / Sql::QueryResult，
+#   不依赖任何数据库客户端。数据库适配请另外查找对应适配组件，例如：
+#         find_package(dbpool-mysql CONFIG REQUIRED)
+#         target_link_libraries(app PRIVATE dbpool::mysql)
+#   也可用的适配组件：dbpool-sqlite / dbpool-postgresql / dbpool-sqlserver
 # ============================================================================
 
 include(CMakeFindDependencyMacro)
@@ -11,32 +17,6 @@ include(CMakeFindDependencyMacro)
 find_dependency(Threads)
 find_dependency(jyoushitou-utils CONFIG)
 
-# FindMySQLClient.cmake 与本文件安装在一起，保证消费者无需自行安装查找模块
-set(_dbpool_saved_module_path "${CMAKE_MODULE_PATH}")
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
-find_dependency(MySQLClient)
-set(CMAKE_MODULE_PATH "${_dbpool_saved_module_path}")
-unset(_dbpool_saved_module_path)
-
-if(@DBPOOL_HAS_SQLITE@)
-    find_dependency(unofficial-sqlite3 CONFIG)
-endif()
-if(@DBPOOL_HAS_POSTGRESQL@)
-    find_dependency(PostgreSQL)
-endif()
-if(@DBPOOL_HAS_SQLSERVER@)
-    find_dependency(ODBC)
-endif()
-
 include("${CMAKE_CURRENT_LIST_DIR}/dbpoolTargets.cmake")
-
-# 本次构建实际包含的后端（ON / OFF）
-set(dbpool_WITH_SQLITE @DBPOOL_HAS_SQLITE@)
-set(dbpool_WITH_POSTGRESQL @DBPOOL_HAS_POSTGRESQL@)
-set(dbpool_WITH_SQLSERVER @DBPOOL_HAS_SQLSERVER@)
-
-# 便利变量：系统安装的 MySQL 客户端 DLL 路径（可能为空）。
-# Windows 上 dbpool.dll 依赖 libmysql.dll，发布时需要把它放到 exe 同目录或 PATH。
-set(dbpool_MYSQL_RUNTIME_DLL "${MySQLClient_RUNTIME_DLL}")
 
 check_required_components(dbpool)

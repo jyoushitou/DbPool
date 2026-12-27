@@ -8,7 +8,7 @@
 #
 # 成功后会提供：
 #   MySQL::Client               导入接口目标，直接 target_link_libraries 即可
-#   MySQLClient_INCLUDE_DIR     含 mysql.h 的目录（打包用）
+#   MySQLClient_INCLUDE_DIR     含 mysql.h 的目录
 #   MySQLClient_INCLUDE_DIRS    需要加入的头文件搜索路径（含 vcpkg 的 include/mysql）
 #   MySQLClient_LIBRARY         链接库文件（.lib / .so / .a；vcpkg 模式下为导入目标名）
 #   MySQLClient_RUNTIME_DLL     Windows 运行时 DLL（可能为空）
@@ -175,12 +175,12 @@ if(_mysqlclient_vcpkg_target)
     foreach(_inc IN LISTS MySQLClient_INCLUDE_DIRS)
         if(EXISTS "${_inc}/mysql/mysql.h")
             list(APPEND MySQLClient_INCLUDE_DIRS "${_inc}/mysql")
-            # 链接的是 vcpkg 目标，打包时也应当带上同一套头文件
+            # 链接的是 vcpkg 目标，同时记录同一套头文件路径
             set(MySQLClient_INCLUDE_DIR "${_inc}/mysql")
         endif()
     endforeach()
 
-    # 让扁平交付包也能带上 DLL / 导入库
+    # 记录 vcpkg 的 DLL / 导入库路径，供运行时部署使用
     if(_mysqlclient_vcpkg_installed)
         if(WIN32 AND NOT MySQLClient_RUNTIME_DLL
            AND EXISTS "${_mysqlclient_vcpkg_installed}/bin/libmysql.dll")

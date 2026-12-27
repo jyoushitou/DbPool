@@ -21,7 +21,7 @@ namespace Sql
     /// @class       DbPool
     /// @brief       通用数据库连接池
     /// @details     连接池只依赖 IConnection 和 Factory，不关心具体数据库。
-    ///              调用方通过 Factory 创建 MySQL / SQLite / PostgreSQL 的 Connection 或自己的连接实现。
+    ///              调用方通过 Factory 创建 MySQL / SQLite / PostgreSQL / SQL Server 的 Connection 或自己的连接实现。
     /// @warning     驱动对象（Factory 捕获的资源）的生命周期必须覆盖连接池的使用期
     class DbPool
     {

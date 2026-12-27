@@ -1,18 +1,35 @@
-dbpool 提供 CMake 目标，使用方式：
+dbpool 安装为“1 个通用连接池核心组件 + n 个数据库适配组件”，按需查找自己用到的组件：
 
+    # 核心连接池（不依赖任何数据库客户端）
     find_package(dbpool CONFIG REQUIRED)
-    target_link_libraries(main PRIVATE dbpool::dbpool)
+    target_link_libraries(main PRIVATE dbpool::core)
+
+    # 按需启用数据库适配组件（示例：MySQL / SQLite）
+    find_package(dbpool-mysql CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE dbpool::mysql)
+
+    find_package(dbpool-sqlite CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE dbpool::sqlite)
+
+    # 其他适配组件：
+    #   find_package(dbpool-postgresql CONFIG REQUIRED) -> dbpool::postgresql
+    #   find_package(dbpool-sqlserver  CONFIG REQUIRED) -> dbpool::sqlserver
+
+vcpkg 安装时通过 features 只拉取所需数据库客户端：
+
+    vcpkg install "dbpool[mysql]:x64-windows" --overlay-ports=<本仓库>/ports --overlay-ports=<Utils仓库>/ports
+    # features: mysql / sqlite / postgresql / sqlserver，可组合
 
 头文件：
 
-    #include "IConnection.h"          // 通用单连接接口
-    #include "QueryResult.h"          // 通用查询结果
-    #include "DbPool.h"               // 通用连接池
-    #include "MySQL_Connection.h"     // MySQL 单连接
-    #include "MySQL_Pool.h"           // 原有 MySQL 连接池
-    #include "SQLite_Connection.h"    // SQLite 单连接
-    #include "PostgreSQL_Connection.h" // PostgreSQL 单连接
-    #include "SQLServer_Connection.h" // SQL Server 单连接（ODBC）
+    #include "IConnection.h"           // 通用单连接接口
+    #include "QueryResult.h"           // 通用查询结果
+    #include "DbPool.h"                // 通用连接池（核心组件）
+    #include "MySQL_Connection.h"      // MySQL 单连接（dbpool-mysql）
+    #include "MySQL_Pool.h"            // MySQL 连接池兼容接口（dbpool-mysql）
+    #include "SQLite_Connection.h"     // SQLite 单连接（dbpool-sqlite）
+    #include "PostgreSQL_Connection.h" // PostgreSQL 单连接（dbpool-postgresql）
+    #include "SQLServer_Connection.h"  // SQL Server 单连接（dbpool-sqlserver）
 
-注意：链接 dbpool::dbpool 时，各后端用到的客户端库
-      （MySQLClient、unofficial-sqlite3、PostgreSQL）会通过接口依赖自动带上。
+链接 dbpool::mysql / dbpool::sqlite / dbpool::postgresql / dbpool::sqlserver 时，
+会自动传递 dbpool::core 和对应数据库的客户端库；不需要的数据库客户端不会被安装。
