@@ -17,7 +17,8 @@ namespace Sql
         Success = 0,      ///< 操作成功
         Failed = 1,       ///< 数据库执行失败
         Disabled = 2,     ///< 接口被开关禁用（例如 DDL）
-        NotConnected = 3  ///< 连接尚未建立或已断开
+        NotConnected = 3, ///< 连接尚未建立或已断开
+        InvalidParam = 4  ///< 参数校验失败
     };
 
     /// @brief 数据库连接公共配置（地址、端口、账号、密码、数据库名和建连超时），各数据库 Config 可继承

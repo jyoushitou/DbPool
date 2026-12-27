@@ -55,7 +55,7 @@ int main()
         {
             return Fail("Ping() on closed connection should return false");
         }
-        if (conn.Insert("t", "v", "'x'") != Sql::DbResult::NotConnected)
+        if (conn.Insert("t", {{"v", "x"}}) != Sql::DbResult::NotConnected)
         {
             return Fail("DML on a closed connection should return NotConnected");
         }

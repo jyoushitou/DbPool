@@ -8,6 +8,7 @@
 #include "SQLite_Connection.h"
 
 #include <cstdio>
+#include <string>
 
 namespace
 {
@@ -85,10 +86,10 @@ int main()
     }
 
     if (!conn->QueryNoReturn("CREATE TABLE dml_t (id INTEGER PRIMARY KEY, v TEXT);") ||
-        !Succeeded(conn->Insert("dml_t", "v", "'a'")) ||
-        !Succeeded(conn->Update("dml_t", "v='b'", "v='a'")) ||
-        !Succeeded(conn->DeleteWhere("dml_t", "v='b'")) ||
-        !Succeeded(conn->Insert("dml_t", "v", "'c'")) ||
+        !Succeeded(conn->Insert("dml_t", {{"v", "a"}})) ||
+        !Succeeded(conn->Update("dml_t", {{"v", "b"}}, {{"v", Sql::DbCompareOp::Equal, "a"}})) ||
+        !Succeeded(conn->DeleteWhere("dml_t", {{"v", Sql::DbCompareOp::Equal, "b"}})) ||
+        !Succeeded(conn->Insert("dml_t", {{"v", "c"}})) ||
         !Succeeded(conn->Delete("dml_t")))
     {
         return Fail("DML helpers on Connection failed");
@@ -98,6 +99,60 @@ int main()
         *dmlCount.rows[0][0] != "0")
     {
         return Fail("DML helpers did not change dml_t as expected");
+    }
+
+    const std::string payload = "x'); DROP TABLE inj_t; --";
+    if (!conn->QueryNoReturn("CREATE TABLE inj_t (id INTEGER PRIMARY KEY, v TEXT);") ||
+        !Succeeded(conn->Insert("inj_t", {{"v", payload}})) ||
+        !Succeeded(conn->Insert("inj_t", {{"v", "a"}})) ||
+        !Succeeded(conn->Insert("inj_t", {{"v", "b"}})))
+    {
+        return Fail("SQL injection test setup failed");
+    }
+
+    Sql::QueryResult injectedRows = conn->Query("SELECT v FROM inj_t;");
+    bool payloadStored = false;
+    if (injectedRows.ok)
+    {
+        for (const Sql::QueryRow& row : injectedRows.rows)
+        {
+            if (row.size() == 1 && row[0].has_value() && *row[0] == payload)
+            {
+                payloadStored = true;
+                break;
+            }
+        }
+    }
+    if (!payloadStored)
+    {
+        return Fail("quoted value was not stored literally");
+    }
+
+    if (!Succeeded(conn->DeleteWhere("inj_t", {{"v", Sql::DbCompareOp::Equal, "x' OR '1'='1"}})))
+    {
+        return Fail("DeleteWhere() failed on safe condition value");
+    }
+    Sql::QueryResult injectionCount = conn->Query("SELECT COUNT(*) FROM inj_t;");
+    if (!injectionCount.ok || injectionCount.rows.size() != 1 || !injectionCount.rows[0][0].has_value() ||
+        *injectionCount.rows[0][0] != "3")
+    {
+        return Fail("SQL injection condition changed the wrong rows");
+    }
+
+    if (!Succeeded(conn->DeleteWhere("inj_t", {{"v", Sql::DbCompareOp::Equal, payload}})))
+    {
+        return Fail("DeleteWhere() failed on payload value");
+    }
+    injectionCount = conn->Query("SELECT COUNT(*) FROM inj_t;");
+    if (!injectionCount.ok || injectionCount.rows.size() != 1 || !injectionCount.rows[0][0].has_value() ||
+        *injectionCount.rows[0][0] != "2")
+    {
+        return Fail("escaped payload did not delete exactly one row");
+    }
+
+    if (conn->Insert("bad-table;", {{"v", "x"}}) != Sql::DbResult::InvalidParam)
+    {
+        return Fail("invalid identifier was not rejected");
     }
 
     if (!conn->IsRawQueryEnabled())
@@ -114,8 +169,8 @@ int main()
     {
         return Fail("disabled Query() should fail");
     }
-    if (!Succeeded(conn->Insert("t", "v", "'raw-off'")) ||
-        !Succeeded(conn->DeleteWhere("t", "v='raw-off'")))
+    if (!Succeeded(conn->Insert("t", {{"v", "raw-off"}})) ||
+        !Succeeded(conn->DeleteWhere("t", {{"v", Sql::DbCompareOp::Equal, "raw-off"}})))
     {
         return Fail("DML helpers should still work while raw Query is disabled");
     }

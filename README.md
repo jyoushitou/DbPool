@@ -345,15 +345,24 @@ if (sqlServer.Connect(sqlServerConfig))
 `columns` 是列名，`rows` 是 `std::optional<std::string>` 的二维数组（SQL NULL 对应 `std::nullopt`）。
 SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 
-`Sql::Connection` 还提供 `Insert(table, columns, values)`、`Update(table, assignments, where)`、
-`Delete(table)`、`DeleteWhere(table, where)` 四个通用 DML 辅助接口，默认拼接标准 SQL 并调用 `QueryNoReturn`。
-这些接口返回 `Sql::DbResult`（`Success` / `Failed` / `NotConnected`）。
-这些参数片段会直接拼进 SQL，外部输入请自行安全转义或改用参数化 SQL。
+`Sql::Connection` 的 DML 辅助接口统一返回 `Sql::DbResult`：
+
+- `Insert(table, fields)`
+- `Update(table, fields, conditions)`
+- `Delete(table)`
+- `DeleteWhere(table, conditions)`
+
+其中 `fields` 是 `DbFieldValue` 列表（列名 + `std::optional<std::string>` 值，`std::nullopt` 表示 NULL）；
+`conditions` 是 `DbCondition` 列表（列名、`DbCompareOp` 与值，多个条件按 AND 组合；支持 `= / <> / < / <= / > / >= / LIKE`）。
+表名和列名会按简单标识符规则校验（字母/数字/下划线，可带点号分隔的 schema），值由各数据库适配组件按自身语法
+转义为 SQL 字面量，避免通过值注入 SQL。参数非法返回 `InvalidParam`；需要函数、OR 条件或复杂 SQL 表达式时
+使用 `QueryNoReturn`，由调用方保证 SQL 可信。
 
 DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop(table)`，
 其他完整 DDL 语句可通过 `ExecuteDDL(sql)` 执行。这些接口默认启用，可用 `SetDDLEnabled(false)` 禁用、
 `IsDDLEnabled()` 查询状态；这些接口返回 `Sql::DbResult`，其中 DDL 被禁用时返回 `Disabled`，
-未连接返回 `NotConnected`，执行失败返回 `Failed`，成功返回 `Success`。这个开关不会限制
+未连接返回 `NotConnected`，执行失败返回 `Failed`，成功返回 `Success`，参数非法返回 `InvalidParam`。
+表名会做标识符校验；`definition` 和 `action` 仍是 DDL SQL 片段，只能传入可信内容。这个开关不会限制
 `QueryNoReturn` 直接执行任意 SQL。
 
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；

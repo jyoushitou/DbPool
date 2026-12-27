@@ -27,6 +27,36 @@ namespace Sql
         std::vector<QueryRow> rows;         ///< 结果行；无结果集的语句 rows 为空
     };
 
+    /// @brief 字段值；std::nullopt 表示 SQL NULL
+    using DbValue = std::optional<std::string>;
+
+    /// @brief 列名与列值
+    struct DbFieldValue
+    {
+        std::string column; ///< 列名
+        DbValue value;      ///< 列值；std::nullopt 表示 NULL
+    };
+
+    /// @brief 条件比较运算符
+    enum class DbCompareOp
+    {
+        Equal,         ///< =
+        NotEqual,      ///< <>
+        Less,          ///< <
+        LessEqual,     ///< <=
+        Greater,       ///< >
+        GreaterEqual,  ///< >=
+        Like           ///< LIKE
+    };
+
+    /// @brief Where 条件；多个条件按 AND 组合
+    struct DbCondition
+    {
+        std::string column;                   ///< 列名
+        DbCompareOp op = DbCompareOp::Equal;  ///< 比较运算符
+        DbValue value;                        ///< 比较值；Equal / NotEqual 下 nullopt 表示 IS NULL / IS NOT NULL
+    };
+
     /// @class       Connection
     /// @brief       通用单连接基类（单连接对象的基类）
     /// @details     保存连接池需要的公共元数据（临时连接标记、最后使用时间），并约定
@@ -68,46 +98,46 @@ namespace Sql
         bool IsRawQueryEnabled() const noexcept;
 
         /// @brief      插入一行数据
-        /// @param[in]  table   表名
-        /// @param[in]  columns 列名列表，如 "name,age"
-        /// @param[in]  values  值列表，如 "'tom',18"
-        /// @return     操作结果（Success / Failed / NotConnected）
-        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
-        virtual DbResult Insert(const std::string& table, const std::string& columns, const std::string& values);
+        /// @param[in]  table  表名；只允许简单标识符（可带点号分隔的 schema）
+        /// @param[in]  fields 列名与列值列表
+        /// @return     Success / Failed / NotConnected / InvalidParam
+        /// @warning    表名和列名会做标识符校验，值由适配组件转义为 SQL 字面量
+        virtual DbResult Insert(const std::string& table, const std::vector<DbFieldValue>& fields);
 
         /// @brief      更新满足条件的数据
-        /// @param[in]  table       表名
-        /// @param[in]  assignments 赋值表达式，如 "age=18"
-        /// @param[in]  where       条件表达式，如 "id=1"
-        /// @return     操作结果（Success / Failed / NotConnected）
-        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
-        virtual DbResult Update(const std::string& table, const std::string& assignments, const std::string& where);
+        /// @param[in]  table      表名
+        /// @param[in]  fields     列名与新值列表
+        /// @param[in]  conditions 非空条件列表，多个条件按 AND 组合
+        /// @return     Success / Failed / NotConnected / InvalidParam
+        /// @warning    表名和列名会做标识符校验，值由适配组件转义为 SQL 字面量
+        virtual DbResult Update(const std::string& table, const std::vector<DbFieldValue>& fields,
+                                const std::vector<DbCondition>& conditions);
 
         /// @brief      删除表内全部数据
-        /// @param[in]  table 表名
-        /// @return     操作结果（Success / Failed / NotConnected）
-        /// @warning    删除全表数据且不可恢复；SQL 片段直接拼接
+        /// @param[in]  table 表名；只允许简单标识符（可带点号分隔的 schema）
+        /// @return     Success / Failed / NotConnected / InvalidParam
+        /// @warning    删除全表数据且不可恢复
         virtual DbResult Delete(const std::string& table);
 
         /// @brief      按条件删除数据
-        /// @param[in]  table 表名
-        /// @param[in]  where 条件表达式，如 "id=1"
-        /// @return     操作结果（Success / Failed / NotConnected）
-        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义或改用参数化 SQL
-        virtual DbResult DeleteWhere(const std::string& table, const std::string& where);
+        /// @param[in]  table      表名
+        /// @param[in]  conditions 非空条件列表，多个条件按 AND 组合
+        /// @return     Success / Failed / NotConnected / InvalidParam
+        /// @warning    表名和列名会做标识符校验，值由适配组件转义为 SQL 字面量
+        virtual DbResult DeleteWhere(const std::string& table, const std::vector<DbCondition>& conditions);
 
         /// @brief      创建表
         /// @param[in]  table      表名
         /// @param[in]  definition 列定义与约束，如 "id INTEGER PRIMARY KEY, name TEXT"
-        /// @return     操作结果（Success / Failed / Disabled / NotConnected）
-        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义
+        /// @return     操作结果（Success / Failed / Disabled / NotConnected / InvalidParam）
+        /// @warning    definition 是 DDL SQL 片段，必须来自可信代码
         virtual DbResult Create(const std::string& table, const std::string& definition);
 
         /// @brief      修改表结构
         /// @param[in]  table  表名
         /// @param[in]  action 修改动作，如 "ADD COLUMN age INTEGER"
-        /// @return     操作结果（Success / Failed / Disabled / NotConnected）
-        /// @warning    SQL 片段直接拼接，不进行转义；外部输入必须自行安全转义
+        /// @return     操作结果（Success / Failed / Disabled / NotConnected / InvalidParam）
+        /// @warning    action 是 DDL SQL 片段，必须来自可信代码
         virtual DbResult Alter(const std::string& table, const std::string& action);
 
         /// @brief      删除表
@@ -118,7 +148,7 @@ namespace Sql
 
         /// @brief      执行 DDL 语句（CREATE / ALTER / DROP / TRUNCATE 等）
         /// @param[in]  sql 完整 DDL SQL
-        /// @return     操作结果（Success / Failed / Disabled / NotConnected）
+        /// @return     操作结果（Success / Failed / Disabled / NotConnected / InvalidParam）
         /// @note       仅在 DDL 已启用时执行；QueryNoReturn 不受该开关限制
         virtual DbResult ExecuteDDL(const std::string& sql);
 
@@ -144,6 +174,9 @@ namespace Sql
         void SetUpdateLastTime() noexcept;
 
     protected:
+        /// @brief 将值转义为 SQL 字面量（nullopt 输出 NULL）；失败返回 false
+        virtual bool QuoteValue(const DbValue& value, std::string& out) const = 0;
+
         /// @brief 各后端的原始查询实现（由基类 Query() 统一做开关检查）
         virtual QueryResult QueryImpl(const std::string& sql) = 0;
 

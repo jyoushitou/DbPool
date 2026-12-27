@@ -224,6 +224,26 @@ namespace Sql::MySQL
     }
 
     /// @brief      执行 SQL 并转换为通用结果集
+    bool Connection::QuoteValue(const DbValue& value, std::string& out) const
+    {
+        if (!value.has_value())
+        {
+            out = "NULL";
+            return true;
+        }
+        if (!Connecting || !conn)
+        {
+            return false;
+        }
+
+        std::string escaped(value->size() * 2 + 1, '\0');
+        const unsigned long length = mysql_real_escape_string(
+            conn, &escaped[0], value->data(), static_cast<unsigned long>(value->size()));
+        escaped.resize(length);
+        out = "'" + escaped + "'";
+        return true;
+    }
+
     QueryResult Connection::QueryImpl(const std::string& sql)
     {
         QueryResult result;

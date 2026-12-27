@@ -63,6 +63,9 @@ namespace Sql::PostgreSQL
         void DisConnect();
 
     protected:
+        /// @brief 将值转义为 SQL 字面量（nullopt 输出 NULL）
+        bool QuoteValue(const DbValue& value, std::string& out) const override;
+
         /// @brief 执行后端原始查询（由基类 Query() 统一做开关检查）
         QueryResult QueryImpl(const std::string& sql) override;
 

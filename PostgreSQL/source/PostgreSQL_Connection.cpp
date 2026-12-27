@@ -160,6 +160,28 @@ namespace Sql::PostgreSQL
         return result;
     }
 
+    bool Connection::QuoteValue(const DbValue& value, std::string& out) const
+    {
+        if (!value.has_value())
+        {
+            out = "NULL";
+            return true;
+        }
+        if (!Connecting || conn == nullptr)
+        {
+            return false;
+        }
+
+        char* escaped = PQescapeLiteral(conn, value->data(), value->size());
+        if (escaped == nullptr)
+        {
+            return false;
+        }
+        out = escaped;
+        PQfreemem(escaped);
+        return true;
+    }
+
     QueryResult Connection::QueryImpl(const std::string& sql)
     {
         QueryResult result;

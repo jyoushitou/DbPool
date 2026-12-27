@@ -305,6 +305,31 @@ namespace Sql::SQLServer
         return true;
     }
 
+    bool Connection::QuoteValue(const DbValue& value, std::string& out) const
+    {
+        if (!value.has_value())
+        {
+            out = "NULL";
+            return true;
+        }
+
+        out = "'";
+        out.reserve(value->size() + 2);
+        for (char c : *value)
+        {
+            if (c == '\'')
+            {
+                out += "''";
+            }
+            else
+            {
+                out += c;
+            }
+        }
+        out += "'";
+        return true;
+    }
+
     QueryResult Connection::QueryImpl(const std::string& sql)
     {
         QueryResult result;
