@@ -5,6 +5,7 @@
 #   dbpool_sqlite_smoke      SQLite 单连接真实读写（DBPOOL_BUILD_TESTS + DBPOOL_HAS_SQLITE）
 #   dbpool_postgresql_smoke  PostgreSQL 单连接链接与未连接状态（DBPOOL_BUILD_TESTS + DBPOOL_HAS_POSTGRESQL）
 #   dbpool_pool_smoke        DbPool 通用连接池（DBPOOL_BUILD_TESTS + DBPOOL_HAS_SQLITE）
+#   dbpool_sqlserver_smoke   SQL Server ODBC 单连接（DBPOOL_BUILD_TESTS + DBPOOL_HAS_SQLSERVER）
 # ============================================================================
 
 # 运行期把依赖 DLL 放到 exe 旁边
@@ -62,5 +63,12 @@ if(DBPOOL_BUILD_TESTS)
         target_link_libraries(dbpool_postgresql_smoke PRIVATE dbpool)
         dbpool_copy_runtime(dbpool_postgresql_smoke)
         add_test(NAME dbpool_postgresql_smoke COMMAND dbpool_postgresql_smoke)
+    endif()
+
+    if(DBPOOL_HAS_SQLSERVER)
+        add_executable(dbpool_sqlserver_smoke sqlserver_smoke.cpp)
+        target_link_libraries(dbpool_sqlserver_smoke PRIVATE dbpool)
+        dbpool_copy_runtime(dbpool_sqlserver_smoke)
+        add_test(NAME dbpool_sqlserver_smoke COMMAND dbpool_sqlserver_smoke)
     endif()
 endif()

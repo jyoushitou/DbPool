@@ -41,9 +41,13 @@ endif()
 if(NOT DEFINED DBPOOL_BUILD_POSTGRESQL)
     option(DBPOOL_BUILD_POSTGRESQL "构建 PostgreSQL 连接后端（需要 libpq；找不到时跳过）" ON)
 endif()
+if(NOT DEFINED DBPOOL_BUILD_SQLSERVER)
+    option(DBPOOL_BUILD_SQLSERVER "构建 SQL Server 连接后端（ODBC C API；需要系统 ODBC SDK/驱动）" ON)
+endif()
 
 set(DBPOOL_HAS_SQLITE OFF)
 set(DBPOOL_HAS_POSTGRESQL OFF)
+set(DBPOOL_HAS_SQLSERVER OFF)
 
 # ---------------------------------------------------------------------------
 # 依赖
@@ -67,6 +71,15 @@ if(DBPOOL_BUILD_POSTGRESQL)
     endif()
 endif()
 
+if(DBPOOL_BUILD_SQLSERVER)
+    find_package(ODBC QUIET)
+    if(ODBC_FOUND)
+        set(DBPOOL_HAS_SQLSERVER ON)
+    else()
+        message(STATUS "未找到 ODBC SDK，SQL Server 连接不参与本次构建；Windows 需安装 Windows SDK/ODBC 驱动，Linux 可安装 unixODBC 开发包")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # 目标定义
 # ---------------------------------------------------------------------------
@@ -74,7 +87,8 @@ file(GLOB DBPOOL_PUBLIC_HEADERS CONFIGURE_DEPENDS
     "${DBPOOL_SOURCE_ROOT}/Common/include/*.h"
     "${DBPOOL_SOURCE_ROOT}/MySQL/include/*.h"
     "${DBPOOL_SOURCE_ROOT}/SQLite/include/*.h"
-    "${DBPOOL_SOURCE_ROOT}/PostgreSQL/include/*.h")
+    "${DBPOOL_SOURCE_ROOT}/PostgreSQL/include/*.h"
+    "${DBPOOL_SOURCE_ROOT}/SQLServer/include/*.h")
 list(APPEND DBPOOL_PUBLIC_HEADERS "${DBPOOL_SOURCE_ROOT}/source/include/DbPool.h")
 list(SORT DBPOOL_PUBLIC_HEADERS)
 
@@ -90,6 +104,10 @@ endif()
 if(DBPOOL_HAS_POSTGRESQL)
     list(APPEND DBPOOL_SOURCES
         "${DBPOOL_SOURCE_ROOT}/PostgreSQL/source/PostgreSQL_Connection.cpp")
+endif()
+if(DBPOOL_HAS_SQLSERVER)
+    list(APPEND DBPOOL_SOURCES
+        "${DBPOOL_SOURCE_ROOT}/SQLServer/source/SQLServer_Connection.cpp")
 endif()
 
 if(DBPOOL_BUILD_SHARED)
@@ -119,6 +137,7 @@ target_include_directories(dbpool
         $<BUILD_INTERFACE:${DBPOOL_SOURCE_ROOT}/MySQL/include>
         $<BUILD_INTERFACE:${DBPOOL_SOURCE_ROOT}/SQLite/include>
         $<BUILD_INTERFACE:${DBPOOL_SOURCE_ROOT}/PostgreSQL/include>
+        $<BUILD_INTERFACE:${DBPOOL_SOURCE_ROOT}/SQLServer/include>
         $<BUILD_INTERFACE:${DBPOOL_SOURCE_ROOT}/source/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
@@ -130,6 +149,9 @@ if(DBPOOL_HAS_SQLITE)
 endif()
 if(DBPOOL_HAS_POSTGRESQL)
     target_link_libraries(dbpool PUBLIC PostgreSQL::PostgreSQL)
+endif()
+if(DBPOOL_HAS_SQLSERVER)
+    target_link_libraries(dbpool PUBLIC ODBC::ODBC)
 endif()
 
 target_compile_definitions(dbpool PRIVATE
@@ -193,6 +215,9 @@ if(UNIX)
     endif()
     if(DBPOOL_HAS_POSTGRESQL)
         string(APPEND DBPOOL_PC_PRIVATE_LIBS " -lpq")
+    endif()
+    if(DBPOOL_HAS_SQLSERVER)
+        string(APPEND DBPOOL_PC_PRIVATE_LIBS " -lodbc")
     endif()
     configure_file("${DBPOOL_CMAKE_MODULE_DIR}/dbpool.pc.in"
         "${CMAKE_CURRENT_BINARY_DIR}/dbpool.pc" @ONLY)
@@ -323,8 +348,8 @@ endif()
 message(STATUS "")
 message(STATUS "  dbpool ${DBPOOL_VERSION} (${_dbpool_library_type})")
 message(STATUS "    MySQL  : ${MySQLClient_LIBRARY} ${MySQLClient_VERSION}")
-message(STATUS "    后端   : MySQL=ON SQLite=${DBPOOL_HAS_SQLITE} PostgreSQL=${DBPOOL_HAS_POSTGRESQL}")
-message(STATUS "    头文件 : ${DBPOOL_SOURCE_ROOT}/{Common,MySQL,SQLite,PostgreSQL}/include")
+message(STATUS "    后端   : MySQL=ON SQLite=${DBPOOL_HAS_SQLITE} PostgreSQL=${DBPOOL_HAS_POSTGRESQL} SQLServer=${DBPOOL_HAS_SQLSERVER}")
+message(STATUS "    头文件 : ${DBPOOL_SOURCE_ROOT}/{Common,MySQL,SQLite,PostgreSQL,SQLServer}/include")
 if(DBPOOL_BUILD_BUNDLE)
     message(STATUS "    交付包 : ${DBPOOL_BUNDLE_DIR}")
 endif()

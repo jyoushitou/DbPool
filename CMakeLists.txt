@@ -81,6 +81,7 @@ option(DBPOOL_BUILD_EXAMPLE "构建独立可运行的演示程序 dbpool_demo" O
 option(DBPOOL_BUILD_MYSQL_SERVICE "同时构建 MySQL RPC 微服务（需要 vcpkg 的 jyoushitou-commonnet 以及外部 proto / ThreadPool）" OFF)
 option(DBPOOL_BUILD_SQLITE "构建 SQLite 连接后端（需要 vcpkg 的 sqlite3）" ON)
 option(DBPOOL_BUILD_POSTGRESQL "构建 PostgreSQL 连接后端（需要 libpq；找不到时跳过）" ON)
+option(DBPOOL_BUILD_SQLSERVER "构建 SQL Server 连接后端（ODBC C API；需要系统 ODBC SDK/驱动）" ON)
 
 set(DBPOOL_BUNDLE_DIR "${CMAKE_BINARY_DIR}/dbpool-${PROJECT_VERSION}"
     CACHE PATH "扁平交付目录（.h 与 .lib/.so 同目录），默认在构建目录内，不污染源码树")
@@ -88,7 +89,7 @@ set(DBPOOL_BUNDLE_DIR "${CMAKE_BINARY_DIR}/dbpool-${PROJECT_VERSION}"
 # ============================================================
 # 依赖：MySQL 客户端（系统安装 或 vcpkg 的 libmysql 端口）
 #       Utils（vcpkg 独立组件 jyoushitou-utils，目标 jyoushitou::Utils）
-#       SQLite / PostgreSQL 连接的依赖在 cmake/DbPoolLibrary.cmake 内按选项查找
+#       SQLite / PostgreSQL / SQL Server 连接的依赖在 cmake/DbPoolLibrary.cmake 内按选项查找
 # 在根目录先查找一次：导入目标创建后，子目录（example / source）都能直接引用；
 # 交付目录打包时也复用这些变量。
 # ============================================================
@@ -99,7 +100,7 @@ message(STATUS "Utils 组件: jyoushitou-utils（目标 jyoushitou::Utils）")
 
 # ============================================================
 # dbpool 库目标、安装导出与扁平交付
-# 源码直接来自根目录 Common / MySQL / SQLite / PostgreSQL
+# 源码直接来自根目录 Common / MySQL / SQLite / PostgreSQL / SQLServer
 # ============================================================
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DbPoolLibrary.cmake")
 

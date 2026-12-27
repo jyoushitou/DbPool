@@ -107,6 +107,7 @@ file(WRITE "${DBPOOL_BUNDLE_DIR}/README.txt"
   MySQL_Pool.h / MySQL_Connection.h             MySQL 连接与原有连接池
   SQLite_Connection.h                           SQLite 单连接（构建时启用）
   PostgreSQL_Connection.h                       PostgreSQL 单连接（构建时启用）
+  SQLServer_Connection.h                        SQL Server 单连接（ODBC C API，构建时启用）
   IConnection.h / QueryResult.h / DbPool.h       通用单连接接口、查询结果与通用连接池
   ${_link_hint}
   mysql.h / mysql_com.h / ...         MySQL 客户端头文件（如构建时可用）

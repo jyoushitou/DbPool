@@ -12,6 +12,7 @@ dbpool 提供 CMake 目标，使用方式：
     #include "MySQL_Pool.h"           // 原有 MySQL 连接池
     #include "SQLite_Connection.h"    // SQLite 单连接
     #include "PostgreSQL_Connection.h" // PostgreSQL 单连接
+    #include "SQLServer_Connection.h" // SQL Server 单连接（ODBC）
 
 注意：链接 dbpool::dbpool 时，各后端用到的客户端库
       （MySQLClient、unofficial-sqlite3、PostgreSQL）会通过接口依赖自动带上。

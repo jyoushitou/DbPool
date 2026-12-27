@@ -1,0 +1,463 @@
+/// @file        SQLServer/source/SQLServer_Connection.cpp
+/// @brief       SQL Server 后端实现：基于 ODBC C API 的连接、Ping、执行与通用查询
+/// @author      jyoushitou
+/// @date        2026-12-27
+/// @copyright   Copyright (c) 2026
+
+#include "SQLServer_Connection.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace Sql::SQLServer
+{
+    namespace
+    {
+#ifdef _WIN32
+        /// @brief ODBC Driver 18 的共享内存连接在 Windows 下使用 Unicode 连接串更稳定
+        std::wstring ToWide(const std::string& text)
+        {
+            if (text.empty())
+            {
+                return std::wstring();
+            }
+            const int length =
+                MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+            if (length <= 0)
+            {
+                return std::wstring();
+            }
+            std::wstring wide(static_cast<size_t>(length), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), length);
+            return wide;
+        }
+#endif
+
+        /// @brief 读取 ODBC 诊断记录，合并成一条错误文本
+        std::string DiagText(SQLSMALLINT handleType, SQLHANDLE handle)
+        {
+            std::string message;
+            SQLSMALLINT record = 1;
+
+            while (record <= 16)
+            {
+                SQLCHAR state[6] = {};
+                SQLCHAR text[1024] = {};
+                SQLINTEGER nativeError = 0;
+                SQLSMALLINT textLength = 0;
+
+                const SQLRETURN rc =
+                    SQLGetDiagRec(handleType, handle, record, state, &nativeError, text, sizeof(text), &textLength);
+                if (rc == SQL_NO_DATA)
+                {
+                    break;
+                }
+                if (!SQL_SUCCEEDED(rc))
+                {
+                    break;
+                }
+
+                if (!message.empty())
+                {
+                    message += " | ";
+                }
+                message.append(reinterpret_cast<const char*>(state));
+                message += ": ";
+                message.append(reinterpret_cast<const char*>(text),
+                               textLength > 0 ? static_cast<size_t>(textLength) : 0);
+                ++record;
+            }
+
+            return message.empty() ? std::string("未知 ODBC 错误") : message;
+        }
+
+        /// @brief 转义 ODBC 连接字符串中的大括号值
+        std::string EscapeBraces(const std::string& value)
+        {
+            std::string output;
+            output.reserve(value.size());
+            for (char c : value)
+            {
+                if (c == '}')
+                {
+                    output += "}}";
+                }
+                else
+                {
+                    output += c;
+                }
+            }
+            return output;
+        }
+
+        /// @brief 必要时用 {} 包住 ODBC 连接字符串的值
+        std::string QuoteValue(const std::string& value)
+        {
+            bool needBraces = value.empty();
+            if (!needBraces && (!value.empty() && (value.front() == ' ' || value.back() == ' ')))
+            {
+                needBraces = true;
+            }
+
+            for (char c : value)
+            {
+                if (c == ';' || c == '{' || c == '}' || c == '=')
+                {
+                    needBraces = true;
+                    break;
+                }
+            }
+
+            if (!needBraces)
+            {
+                return value;
+            }
+            return "{" + EscapeBraces(value) + "}";
+        }
+
+        /// @brief 由零散参数拼出 Driver=... 的 ODBC 连接字符串
+        std::string BuildConnectionString(const Config& config)
+        {
+            if (!config.connectionString.empty())
+            {
+                return config.connectionString;
+            }
+
+            std::string server = config.server;
+            if (config.port != 0)
+            {
+                server += "," + std::to_string(config.port);
+            }
+
+            std::string text = "Driver={" + EscapeBraces(config.driver) + "};";
+            text += "Server=" + QuoteValue(server) + ";";
+            if (!config.database.empty())
+            {
+                text += "Database=" + QuoteValue(config.database) + ";";
+            }
+
+            if (config.trustedConnection)
+            {
+                text += "Trusted_Connection=yes;";
+            }
+            else
+            {
+                text += "Uid=" + QuoteValue(config.user) + ";";
+                text += "Pwd=" + QuoteValue(config.password) + ";";
+            }
+
+            text += std::string("Encrypt=") + (config.encrypt ? "yes;" : "no;");
+            if (config.trustServerCertificate)
+            {
+                text += "TrustServerCertificate=yes;";
+            }
+            text += "APP=dbpool;";
+            return text;
+        }
+    } // namespace
+
+    Connection::Connection(bool TempConnect) : IConnection(TempConnect)
+    {
+    }
+
+    Connection::~Connection()
+    {
+        DisConnect();
+    }
+
+    bool Connection::Connect(const Config& config)
+    {
+        DisConnect();
+
+        SQLHENV newEnv = SQL_NULL_HENV;
+        SQLHDBC newDbc = SQL_NULL_HDBC;
+
+        SQLRETURN rc = SQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE, &newEnv);
+        if (!SQL_SUCCEEDED(rc))
+        {
+            Utils::Out::Release::outErr("SQL Server 连接失败：无法分配 ODBC 环境句柄");
+            return false;
+        }
+
+        SQLSetEnvAttr(newEnv, SQL_ATTR_ODBC_VERSION, reinterpret_cast<SQLPOINTER>(SQL_OV_ODBC3), 0);
+
+        rc = SQLAllocHandle(SQL_HANDLE_DBC, newEnv, &newDbc);
+        if (!SQL_SUCCEEDED(rc))
+        {
+            Utils::Out::Release::outErr("SQL Server 连接失败：" + DiagText(SQL_HANDLE_ENV, newEnv));
+            SQLFreeHandle(SQL_HANDLE_ENV, newEnv);
+            return false;
+        }
+
+        if (config.loginTimeoutSeconds > 0)
+        {
+            SQLSetConnectAttr(newDbc, SQL_ATTR_LOGIN_TIMEOUT,
+                              reinterpret_cast<SQLPOINTER>(static_cast<uintptr_t>(config.loginTimeoutSeconds)), 0);
+        }
+
+        const std::string connectionString = BuildConnectionString(config);
+        SQLSMALLINT outputLength = 0;
+
+#ifdef _WIN32
+        std::wstring wideConnectionString = ToWide(connectionString);
+        SQLWCHAR outputString[1024] = {};
+        rc = SQLDriverConnectW(newDbc, nullptr, wideConnectionString.data(), SQL_NTS, outputString,
+                               static_cast<SQLSMALLINT>(sizeof(outputString) / sizeof(outputString[0])),
+                               &outputLength, SQL_DRIVER_NOPROMPT);
+#else
+        SQLCHAR outputString[1024] = {};
+        rc = SQLDriverConnect(newDbc, nullptr, reinterpret_cast<SQLCHAR*>(const_cast<char*>(connectionString.c_str())),
+                              SQL_NTS, outputString, static_cast<SQLSMALLINT>(sizeof(outputString)), &outputLength,
+                              SQL_DRIVER_NOPROMPT);
+#endif
+        if (!SQL_SUCCEEDED(rc))
+        {
+            Utils::Out::Release::outErr("SQL Server 连接失败：" + DiagText(SQL_HANDLE_DBC, newDbc));
+            SQLFreeHandle(SQL_HANDLE_DBC, newDbc);
+            SQLFreeHandle(SQL_HANDLE_ENV, newEnv);
+            return false;
+        }
+
+        env = newEnv;
+        dbc = newDbc;
+        connecting = true;
+        SetUpdateLastTime();
+        return true;
+    }
+
+    void Connection::DisConnect()
+    {
+        if (dbc != SQL_NULL_HDBC)
+        {
+            SQLDisconnect(dbc);
+            SQLFreeHandle(SQL_HANDLE_DBC, dbc);
+            dbc = SQL_NULL_HDBC;
+        }
+        if (env != SQL_NULL_HENV)
+        {
+            SQLFreeHandle(SQL_HANDLE_ENV, env);
+            env = SQL_NULL_HENV;
+        }
+        connecting = false;
+    }
+
+    bool Connection::Ping()
+    {
+        if (!connecting || dbc == SQL_NULL_HDBC)
+        {
+            return false;
+        }
+
+        SQLHSTMT stmt = SQL_NULL_HSTMT;
+        SQLRETURN rc = SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
+        if (!SQL_SUCCEEDED(rc))
+        {
+            Utils::Out::Release::outErr("SQL Server Ping 失败：" + DiagText(SQL_HANDLE_DBC, dbc));
+            connecting = false;
+            return false;
+        }
+
+        rc = SQLExecDirect(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>("SELECT 1;")), SQL_NTS);
+        const bool ok = SQL_SUCCEEDED(rc);
+        if (!ok)
+        {
+            Utils::Out::Release::outErr("SQL Server Ping 失败：" + DiagText(SQL_HANDLE_STMT, stmt));
+            connecting = false;
+        }
+
+        SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+        return ok;
+    }
+
+    bool Connection::QueryNoReturn(const std::string& sql)
+    {
+        if (!connecting || dbc == SQL_NULL_HDBC)
+        {
+            Utils::Out::Release::outErr("SQL Server 数据库未连接，请先连接");
+            return false;
+        }
+
+        SQLHSTMT stmt = SQL_NULL_HSTMT;
+        SQLRETURN rc = SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
+        if (!SQL_SUCCEEDED(rc))
+        {
+            Utils::Out::Release::outErr("SQL Server 分配语句句柄失败：" + DiagText(SQL_HANDLE_DBC, dbc));
+            return false;
+        }
+
+        rc = SQLExecDirect(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(sql.c_str())), SQL_NTS);
+        if (!SQL_SUCCEEDED(rc))
+        {
+            Utils::Out::Release::outErr("SQL Server 执行失败：" + DiagText(SQL_HANDLE_STMT, stmt));
+            SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+            return false;
+        }
+
+        SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+        SetUpdateLastTime();
+        return true;
+    }
+
+    QueryResult Connection::Query(const std::string& sql)
+    {
+        QueryResult result;
+
+        if (!connecting || dbc == SQL_NULL_HDBC)
+        {
+            result.error = "SQL Server 数据库未连接";
+            Utils::Out::Release::outErr(result.error);
+            return result;
+        }
+
+        SQLHSTMT stmt = SQL_NULL_HSTMT;
+        SQLRETURN rc = SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
+        if (!SQL_SUCCEEDED(rc))
+        {
+            result.error = DiagText(SQL_HANDLE_DBC, dbc);
+            Utils::Out::Release::outErr("SQL Server 分配语句句柄失败：" + result.error);
+            return result;
+        }
+
+        rc = SQLExecDirect(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(sql.c_str())), SQL_NTS);
+        if (!SQL_SUCCEEDED(rc))
+        {
+            result.error = DiagText(SQL_HANDLE_STMT, stmt);
+            Utils::Out::Release::outErr("SQL Server 查询失败：" + result.error);
+            SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+            return result;
+        }
+
+        SQLSMALLINT columnCount = 0;
+        rc = SQLNumResultCols(stmt, &columnCount);
+        if (!SQL_SUCCEEDED(rc))
+        {
+            result.error = DiagText(SQL_HANDLE_STMT, stmt);
+            Utils::Out::Release::outErr("SQL Server 获取列数失败：" + result.error);
+            SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+            return result;
+        }
+
+        // 没有结果集的语句（INSERT / UPDATE / DDL 等）也算执行成功
+        if (columnCount <= 0)
+        {
+            SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+            SetUpdateLastTime();
+            result.ok = true;
+            return result;
+        }
+
+        result.columns.reserve(static_cast<size_t>(columnCount));
+        for (SQLSMALLINT i = 1; i <= columnCount; ++i)
+        {
+            SQLCHAR name[512] = {};
+            SQLSMALLINT nameLength = 0;
+            SQLSMALLINT dataType = 0;
+            SQLSMALLINT decimalDigits = 0;
+            SQLSMALLINT nullable = 0;
+            SQLULEN columnSize = 0;
+
+            rc = SQLDescribeCol(stmt, static_cast<SQLUSMALLINT>(i), name, static_cast<SQLSMALLINT>(sizeof(name)),
+                                &nameLength, &dataType, &columnSize, &decimalDigits, &nullable);
+            if (!SQL_SUCCEEDED(rc))
+            {
+                result.error = DiagText(SQL_HANDLE_STMT, stmt);
+                Utils::Out::Release::outErr("SQL Server 获取列名失败：" + result.error);
+                SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+                return result;
+            }
+
+            result.columns.emplace_back(reinterpret_cast<const char*>(name));
+        }
+
+        while (true)
+        {
+            rc = SQLFetch(stmt);
+            if (rc == SQL_NO_DATA)
+            {
+                break;
+            }
+            if (!SQL_SUCCEEDED(rc))
+            {
+                result.error = DiagText(SQL_HANDLE_STMT, stmt);
+                Utils::Out::Release::outErr("SQL Server 读取结果失败：" + result.error);
+                SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+                return result;
+            }
+
+            QueryRow row;
+            row.reserve(static_cast<size_t>(columnCount));
+
+            for (SQLSMALLINT i = 1; i <= columnCount; ++i)
+            {
+                bool isNull = false;
+                std::string value;
+                SQLCHAR buffer[4096] = {};
+
+                while (true)
+                {
+                    SQLLEN indicator = 0;
+                    rc = SQLGetData(stmt, static_cast<SQLUSMALLINT>(i), SQL_C_CHAR, buffer,
+                                    static_cast<SQLLEN>(sizeof(buffer)), &indicator);
+
+                    if (rc == SQL_NO_DATA)
+                    {
+                        break;
+                    }
+                    if (rc == SQL_NULL_DATA)
+                    {
+                        isNull = true;
+                        break;
+                    }
+                    if (!SQL_SUCCEEDED(rc))
+                    {
+                        result.error = DiagText(SQL_HANDLE_STMT, stmt);
+                        Utils::Out::Release::outErr("SQL Server 获取字段值失败：" + result.error);
+                        SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+                        return result;
+                    }
+
+                    value.append(reinterpret_cast<const char*>(buffer));
+
+                    if (rc == SQL_SUCCESS)
+                    {
+                        break;
+                    }
+                    // SQL_SUCCESS_WITH_INFO：通常是数据被缓冲区截断，继续取下一段
+                }
+
+                if (isNull)
+                {
+                    row.emplace_back(std::nullopt);
+                }
+                else
+                {
+                    row.emplace_back(std::move(value));
+                }
+            }
+
+            result.rows.push_back(std::move(row));
+        }
+
+        SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+        SetUpdateLastTime();
+        result.ok = true;
+        return result;
+    }
+
+    SQLHDBC Connection::GetConn() const noexcept
+    {
+        return dbc;
+    }
+
+    bool Connection::IsConnected() const noexcept
+    {
+        return connecting && dbc != SQL_NULL_HDBC;
+    }
+} // namespace Sql::SQLServer
