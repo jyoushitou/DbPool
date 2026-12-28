@@ -274,6 +274,11 @@ namespace Sql::MySQL
 
             // 没有结果集的语句（INSERT/UPDATE/DDL 等）也算执行成功
             SetUpdateLastTime();
+            const char* info = mysql_info(conn);
+            if (info != nullptr)
+            {
+                result.info = info;
+            }
             result.ok = true;
             return result;
         }
@@ -328,6 +333,12 @@ namespace Sql::MySQL
                 }
             }
             result.table.push_back(std::move(out));
+        }
+
+        const char* info = mysql_info(conn);
+        if (info != nullptr)
+        {
+            result.info = info;
         }
 
         mysql_free_result(res);

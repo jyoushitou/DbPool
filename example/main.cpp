@@ -85,6 +85,10 @@ namespace
             }
         }
         std::printf("（共 %zu 行）\n", result.table.size());
+        if (!result.info.empty())
+        {
+            std::printf("附加信息：%s\n", result.info.c_str());
+        }
     }
 } // namespace
 

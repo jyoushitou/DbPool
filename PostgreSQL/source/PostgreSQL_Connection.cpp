@@ -204,6 +204,11 @@ namespace Sql::PostgreSQL
         const ExecStatusType status = PQresultStatus(native);
         if (status == PGRES_COMMAND_OK)
         {
+            const char* commandStatus = PQcmdStatus(native);
+            if (commandStatus != nullptr)
+            {
+                result.info = commandStatus;
+            }
             PQclear(native);
             SetUpdateLastTime();
             result.ok = true;
@@ -245,6 +250,12 @@ namespace Sql::PostgreSQL
                 }
             }
             result.table.push_back(std::move(values));
+        }
+
+        const char* commandStatus = PQcmdStatus(native);
+        if (commandStatus != nullptr)
+        {
+            result.info = commandStatus;
         }
 
         PQclear(native);

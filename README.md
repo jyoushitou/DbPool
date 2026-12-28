@@ -66,7 +66,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
 - 🔌 **通用单连接接口** — `Connection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
-- 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（列名数组 `columns`、只存数据行的二维表 `table`，含 NULL、错误信息）
+- 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（列名数组 `columns`、只存数据行的二维表 `table`，含 NULL、错误与附加信息）
 - 🧵 **线程池并发执行** — RPC 微服务可配置线程数，业务任务异步并发执行
 - 🔐 **配置中心接入** — 由配置中心（ServiceID=4）下发 MySQL 连接参数，支持热更新配置
 - 🔌 **TCP 长连接** — 基于 Boost.Asio / jyoushitou-commonnet 的独立 TCP RPC 服务
@@ -344,7 +344,8 @@ if (sqlServer.Connect(sqlServerConfig))
 `Sql::QueryResult` 与 `Sql::QueryRow` 定义在 `Common/include/Connection.h`：`ok` 表示执行成功，`error` 是失败原因，
 `columns` 是列名数组，`table` 是只存数据行的二维数组；单元格类型为 `std::optional<std::string>`
 （SQL NULL 对应 `std::nullopt`）。有结果集但返回 0 行时 `columns` 保留列名、`table` 为空；
-无结果集的语句 `columns` 与 `table` 均为空。
+无结果集的语句 `columns` 与 `table` 均为空。`info` 保存语句的附加信息，可能为空：MySQL 适配组件填入
+`mysql_info()` 返回的内容，PostgreSQL 适配组件填入 `PQcmdStatus()` 返回的命令状态；其余情况保持为空字符串。
 SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 
 `Sql::Connection` 的 DML 辅助接口统一返回 `Sql::DbResult`：

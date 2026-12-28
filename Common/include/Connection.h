@@ -23,6 +23,7 @@ namespace Sql
     {
         bool ok = false;                  ///< SQL 是否执行成功（空结果集也算成功）
         std::string error;                ///< 失败原因（ok == false 时有值）
+        std::string info;                 ///< 附加信息（数据库返回的提示、命令状态或详细信息；可能为空）
         std::vector<std::string> columns; ///< 列名
         std::vector<QueryRow> table;      ///< 二维数据表，仅存数据行；无结果集时为空
     };
