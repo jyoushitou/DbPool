@@ -136,6 +136,7 @@ namespace Sql::PostgreSQL
 
         Connecting = true;
         SetUpdateLastTime();
+        RefreshTableStructures();
         return true;
     }
 
@@ -147,6 +148,7 @@ namespace Sql::PostgreSQL
             conn = nullptr;
         }
         Connecting = false;
+        tableStructures.clear();
     }
 
     bool Connection::Ping()
@@ -334,6 +336,30 @@ namespace Sql::PostgreSQL
         SetUpdateLastTime();
         result.ok = true;
         return result;
+    }
+
+    /// @brief 查询当前数据库中的所有表名
+    bool Connection::QueryTableNames(std::vector<std::string>& names)
+    {
+        names.clear();
+        QueryResult result = QueryImpl(
+            "select table_schema || '.' || table_name from information_schema.tables "
+            "where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema') "
+            "and table_schema not like 'pg_toast%' order by table_schema, table_name;");
+        if (!result.ok)
+        {
+            return false;
+        }
+
+        names.reserve(result.data.rows.size());
+        for (const QueryRow& row : result.data.rows)
+        {
+            if (!row.empty() && row[0].has_value() && !row[0]->empty())
+            {
+                names.push_back(*row[0]);
+            }
+        }
+        return true;
     }
 
 } // namespace Sql::PostgreSQL

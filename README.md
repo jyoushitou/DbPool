@@ -347,7 +347,7 @@ if (sqlServer.Connect(sqlServerConfig))
 `Common/include/QueryResult.h`；`DbValue`、`DbFieldValue`、`DbCompareOp` 与 `DbCondition` 也在该头文件中。
 `QueryResult` 包含 `ok`（是否成功）、`error`（失败原因）、`info`（附加信息，可能为空）
 和 `data`（`QueryData` 查询数据）。`QueryData` 包含 `table`（`QueryTable`）和 `rows`（二维数据行，单元格类型为
-`std::optional<std::string>`，SQL NULL 对应 `std::nullopt`）。`QueryTable` 包含 `columns`（列名数组）、
+`std::optional<std::string>`，SQL NULL 对应 `std::nullopt`）。`QueryTable` 包含 `name`（表名）、`columns`（列名数组）、
 `formats`（按列顺序保存 `Sql::DbType`
 数据类型枚举的数组；枚举定义在 `Common/include/DbPoolConfig.h`，如 `Int32`、`String`、`DateTime`、`Json` 等）
 和 `constraints`（与 `columns` 按顺序对应的 `QueryColumnConstraint` 数组）。`QueryColumnConstraint` 包含
@@ -362,6 +362,16 @@ SQL Server 使用 `SQLDescribeCol` 的可空、长度与小数位；未获取到
 `info` 保存语句的附加信息，可能为空：MySQL 适配组件填入
 `mysql_info()` 返回的内容，PostgreSQL 适配组件填入 `PQcmdStatus()` 返回的命令状态；其余情况保持为空字符串。
 SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
+
+`Sql::Connection` 的受保护接口 `ValidateValue(value, type, constraint, error)` 按 `DbType` 与
+`QueryColumnConstraint` 校验 NULL、整数范围、无符号、布尔、浮点/定点格式、长度等约束；
+`QueryTableStructure(table)` 默认通过空结果集查询读取表结构与列约束，各后端可以覆盖；
+`QueryTableNames(names)` 由各后端实现，用于列出当前数据库中的用户基础表。这些接口供后续在 `Insert / Update`
+等操作中接入自动值校验，当前 DML 接口尚未自动调用。
+
+`Sql::Connection` 内部持有 `std::vector<QueryTable> tableStructures`。各后端连接成功后会查询当前数据库中的用户基础表并
+加载表结构，断开连接时清空；可通过 `GetTableStructures()` 读取，`RefreshTableStructures()` 手动刷新。
+`ExecuteDDL` 成功后会刷新该数组；直接通过 `QueryNoReturn` 执行 DDL 后需调用 `RefreshTableStructures()` 手动同步。
 
 `Sql::Connection` 的 DML 辅助接口统一返回 `Sql::DbResult`：
 

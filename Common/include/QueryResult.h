@@ -35,6 +35,7 @@ namespace Sql
     /// @brief 查询结果中的表结构：列名、各列数据类型与列约束
     struct QueryTable
     {
+        std::string name;                 ///< 表名；从查询结果无法确定时为空
         std::vector<std::string> columns; ///< 列名
         std::vector<DbType> formats;      ///< 各列的数据类型，顺序与 columns 一致
         std::vector<QueryColumnConstraint> constraints; ///< 各列约束，顺序与 columns 一致

@@ -179,6 +179,7 @@ namespace Sql::SQLite
 
         Connecting = true;
         SetUpdateLastTime();
+        RefreshTableStructures();
         return true;
     }
 
@@ -190,6 +191,7 @@ namespace Sql::SQLite
             db = nullptr;
         }
         Connecting = false;
+        tableStructures.clear();
     }
 
     bool Connection::Ping()
@@ -385,5 +387,27 @@ namespace Sql::SQLite
     long long Connection::LastInsertId() const noexcept
     {
         return db != nullptr ? static_cast<long long>(sqlite3_last_insert_rowid(db)) : 0;
+    }
+
+    /// @brief 查询当前数据库中的所有表名
+    bool Connection::QueryTableNames(std::vector<std::string>& names)
+    {
+        names.clear();
+        QueryResult result = QueryImpl(
+            "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name;");
+        if (!result.ok)
+        {
+            return false;
+        }
+
+        names.reserve(result.data.rows.size());
+        for (const QueryRow& row : result.data.rows)
+        {
+            if (!row.empty() && row[0].has_value() && !row[0]->empty())
+            {
+                names.push_back(*row[0]);
+            }
+        }
+        return true;
     }
 } // namespace Sql::SQLite

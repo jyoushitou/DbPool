@@ -48,6 +48,14 @@ namespace Sql
         /// @return     通用查询结果；失败时 ok 为 false 且 error 有原因
         QueryResult Query(const std::string& sql);
 
+        /// @brief      获取当前数据库下所有表的结构
+        /// @return     表结构数组的只读引用；未连接时为空
+        const std::vector<QueryTable>& GetTableStructures() const noexcept;
+
+        /// @brief      重新加载当前数据库下所有表的结构
+        /// @return     true 全部加载成功；false 未连接或部分表结构加载失败
+        bool RefreshTableStructures();
+
         /// @brief      设置是否允许直接使用 Query(sql) 执行裸 SQL
         /// @param[in]  enabled true 允许；false 禁止
         void SetRawQueryEnabled(bool enabled) noexcept;
@@ -141,6 +149,26 @@ namespace Sql
         /// @brief 校验并构造 WHERE 条件 SQL（多个条件按 AND 组合）
         DbResult BuildConditionsSql(const std::vector<DbCondition>& conditions, std::string& out) const;
 
+        /// @brief 校验一个值是否符合列数据类型与列约束
+        /// @param[in]  value      待校验值；nullopt 表示 NULL
+        /// @param[in]  type       列数据类型
+        /// @param[in]  constraint 列约束
+        /// @param[out] error      可选的失败原因
+        /// @return     true 校验通过；false 不合法
+        virtual bool ValidateValue(const DbValue& value, DbType type, const QueryColumnConstraint& constraint,
+                                   std::string* error = nullptr) const;
+
+        /// @brief 查询指定表的结构与列约束
+        /// @details 默认通过执行空结果集查询读取列元数据，后端可按需覆盖
+        /// @param[in]  table 表名
+        /// @return     表结构与列约束；表名非法或查询失败时返回空表
+        virtual QueryTable QueryTableStructure(const std::string& table);
+
+        /// @brief 查询当前数据库下的所有表名（由各后端实现）
+        /// @param[out] names 表名列表
+        /// @return true 查询成功；false 查询失败
+        virtual bool QueryTableNames(std::vector<std::string>& names) = 0;
+
         /// @brief 将值转义为 SQL 字面量（nullopt 输出 NULL）；失败返回 false
         virtual bool QuoteValue(const DbValue& value, std::string& out) const = 0;
 
@@ -150,6 +178,7 @@ namespace Sql
         bool TempConnect;         ///< 连接类型：true 临时连接
         std::time_t LastUsedTime; ///< 最后一次使用时间（Utils::Time 时间戳）
         bool Connecting = false;  ///< 是否已连接
+        std::vector<QueryTable> tableStructures; ///< 当前数据库下所有表的结构
 
     private:
         bool ddlEnabled_ = true;      ///< 是否允许通过 ExecuteDDL 执行 DDL

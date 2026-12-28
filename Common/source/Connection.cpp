@@ -8,6 +8,14 @@
 
 #include "Utils.h"
 
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <system_error>
+#include <utility>
+
 namespace Sql
 {
     namespace
@@ -34,6 +42,212 @@ namespace Sql
         bool IsValidValue(const DbValue& value)
         {
             return !value.has_value() || !ContainsNull(*value);
+        }
+
+        /// @brief 设置可选的校验失败原因
+        void SetError(std::string* error, const char* message)
+        {
+            if (error != nullptr)
+            {
+                *error = message;
+            }
+        }
+
+        /// @brief 不区分大小写比较 ASCII 字符串
+        bool EqualsIgnoreCase(const std::string& value, const char* expected)
+        {
+            const std::size_t length = std::strlen(expected);
+            if (value.size() != length)
+            {
+                return false;
+            }
+            for (std::size_t i = 0; i < length; ++i)
+            {
+                char c = value[i];
+                if (c >= 'A' && c <= 'Z')
+                {
+                    c = static_cast<char>(c - 'A' + 'a');
+                }
+                if (c != expected[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// @brief 解析有符号 64 位整数（允许前导 +）
+        bool ParseSignedInteger(const std::string& text, std::int64_t& value)
+        {
+            if (text.empty())
+            {
+                return false;
+            }
+            const char* begin = text.data();
+            const char* end = begin + text.size();
+            if (*begin == '+')
+            {
+                ++begin;
+                if (begin == end)
+                {
+                    return false;
+                }
+            }
+            const auto result = std::from_chars(begin, end, value);
+            return result.ec == std::errc() && result.ptr == end;
+        }
+
+        /// @brief 解析无符号 64 位整数（允许前导 +）
+        bool ParseUnsignedInteger(const std::string& text, std::uint64_t& value)
+        {
+            if (text.empty())
+            {
+                return false;
+            }
+            const char* begin = text.data();
+            const char* end = begin + text.size();
+            if (*begin == '+')
+            {
+                ++begin;
+                if (begin == end)
+                {
+                    return false;
+                }
+            }
+            const auto result = std::from_chars(begin, end, value);
+            return result.ec == std::errc() && result.ptr == end;
+        }
+
+        /// @brief 解析有限浮点数（允许前导 +）
+        bool ParseFloating(const std::string& text, double& value)
+        {
+            if (text.empty())
+            {
+                return false;
+            }
+            const char* begin = text.data();
+            const char* end = begin + text.size();
+            if (*begin == '+')
+            {
+                ++begin;
+                if (begin == end)
+                {
+                    return false;
+                }
+            }
+            const auto result = std::from_chars(begin, end, value);
+            return result.ec == std::errc() && result.ptr == end && std::isfinite(value);
+        }
+
+        /// @brief 校验整型值的格式与范围
+        bool ValidateIntegerValue(const std::string& text, DbType type, bool unsignedType)
+        {
+            if (unsignedType)
+            {
+                std::uint64_t value = 0;
+                if (!ParseUnsignedInteger(text, value))
+                {
+                    return false;
+                }
+
+                std::uint64_t maxValue = 0;
+                switch (type)
+                {
+                case DbType::Int8:
+                    maxValue = std::numeric_limits<std::uint8_t>::max();
+                    break;
+                case DbType::Int16:
+                    maxValue = std::numeric_limits<std::uint16_t>::max();
+                    break;
+                case DbType::Int32:
+                    maxValue = std::numeric_limits<std::uint32_t>::max();
+                    break;
+                case DbType::Int64:
+                    maxValue = std::numeric_limits<std::uint64_t>::max();
+                    break;
+                default:
+                    return false;
+                }
+                return value <= maxValue;
+            }
+
+            std::int64_t value = 0;
+            if (!ParseSignedInteger(text, value))
+            {
+                return false;
+            }
+
+            std::int64_t minValue = 0;
+            std::int64_t maxValue = 0;
+            switch (type)
+            {
+            case DbType::Int8:
+                minValue = std::numeric_limits<std::int8_t>::min();
+                maxValue = std::numeric_limits<std::int8_t>::max();
+                break;
+            case DbType::Int16:
+                minValue = std::numeric_limits<std::int16_t>::min();
+                maxValue = std::numeric_limits<std::int16_t>::max();
+                break;
+            case DbType::Int32:
+                minValue = std::numeric_limits<std::int32_t>::min();
+                maxValue = std::numeric_limits<std::int32_t>::max();
+                break;
+            case DbType::Int64:
+                minValue = std::numeric_limits<std::int64_t>::min();
+                maxValue = std::numeric_limits<std::int64_t>::max();
+                break;
+            default:
+                return false;
+            }
+            return value >= minValue && value <= maxValue;
+        }
+
+        /// @brief 校验定点数的字符串格式、无符号与小数位
+        bool ValidateDecimalValue(const std::string& text, bool unsignedType, unsigned int maxDecimals)
+        {
+            if (text.empty())
+            {
+                return false;
+            }
+
+            std::size_t index = 0;
+            if (text[index] == '+' || text[index] == '-')
+            {
+                if (text[index] == '-' && unsignedType)
+                {
+                    return false;
+                }
+                ++index;
+            }
+
+            std::size_t integerDigits = 0;
+            while (index < text.size() && text[index] >= '0' && text[index] <= '9')
+            {
+                ++index;
+                ++integerDigits;
+            }
+
+            std::size_t fractionDigits = 0;
+            if (index < text.size() && text[index] == '.')
+            {
+                ++index;
+                while (index < text.size() && text[index] >= '0' && text[index] <= '9')
+                {
+                    ++index;
+                    ++fractionDigits;
+                }
+            }
+
+            if (index != text.size() || integerDigits + fractionDigits == 0)
+            {
+                return false;
+            }
+            if (maxDecimals > 0 && fractionDigits > maxDecimals)
+            {
+                return false;
+            }
+            return true;
         }
 
         /// @brief 把底层布尔执行结果转换为通用状态
@@ -199,6 +413,173 @@ namespace Sql
         }
 
         return DbResult::Success;
+    }
+
+    bool Connection::ValidateValue(const DbValue& value, DbType type, const QueryColumnConstraint& constraint,
+                                   std::string* error) const
+    {
+        if (error != nullptr)
+        {
+            error->clear();
+        }
+
+        if (!IsValidValue(value))
+        {
+            SetError(error, "值包含非法的 NUL 字节");
+            return false;
+        }
+
+        if (!value.has_value())
+        {
+            if (constraint.nullable || constraint.autoIncrement)
+            {
+                return true;
+            }
+            SetError(error, "列不允许 NULL");
+            return false;
+        }
+
+        const std::string& text = *value;
+        switch (type)
+        {
+        case DbType::Null:
+            SetError(error, "列类型为 NULL，不能传入非 NULL 值");
+            return false;
+        case DbType::Boolean:
+            if (text == "0" || text == "1" || EqualsIgnoreCase(text, "true") || EqualsIgnoreCase(text, "false"))
+            {
+                return true;
+            }
+            SetError(error, "值不是合法的布尔值");
+            return false;
+        case DbType::Int8:
+        case DbType::Int16:
+        case DbType::Int32:
+        case DbType::Int64:
+            if (!ValidateIntegerValue(text, type, constraint.unsignedType))
+            {
+                SetError(error, "值不符合整数类型或超出范围");
+                return false;
+            }
+            return true;
+        case DbType::Float:
+        case DbType::Double:
+        {
+            double parsed = 0.0;
+            if (!ParseFloating(text, parsed))
+            {
+                SetError(error, "值不是合法的浮点数");
+                return false;
+            }
+            if (constraint.unsignedType && parsed < 0.0)
+            {
+                SetError(error, "无符号列不能接受负数");
+                return false;
+            }
+            if (type == DbType::Float && std::fabs(parsed) > static_cast<double>(std::numeric_limits<float>::max()))
+            {
+                SetError(error, "值超出单精度浮点范围");
+                return false;
+            }
+            return true;
+        }
+        case DbType::Decimal:
+            if (!ValidateDecimalValue(text, constraint.unsignedType, constraint.decimals))
+            {
+                SetError(error, "值不符合定点数类型或小数位约束");
+                return false;
+            }
+            return true;
+        case DbType::String:
+        case DbType::Binary:
+            if (constraint.maxLength > 0 && text.size() > constraint.maxLength)
+            {
+                SetError(error, "值长度超过列约束");
+                return false;
+            }
+            return true;
+        case DbType::Bit:
+            if (!ValidateIntegerValue(text, DbType::Int64, true))
+            {
+                SetError(error, "值不符合位字段类型");
+                return false;
+            }
+            return true;
+        case DbType::Date:
+        case DbType::Time:
+        case DbType::DateTime:
+        case DbType::Json:
+        case DbType::Uuid:
+            if (text.empty())
+            {
+                SetError(error, "值不能为空");
+                return false;
+            }
+            if ((type == DbType::Json || type == DbType::Uuid) && constraint.maxLength > 0 &&
+                text.size() > constraint.maxLength)
+            {
+                SetError(error, "值长度超过列约束");
+                return false;
+            }
+            return true;
+        case DbType::Other:
+        case DbType::Unknown:
+            return true;
+        default:
+            return true;
+        }
+    }
+
+    QueryTable Connection::QueryTableStructure(const std::string& table)
+    {
+        if (!ValidateIdentifier(table))
+        {
+            return QueryTable{};
+        }
+
+        QueryResult result = QueryImpl("select * from " + table + " where 1 = 0;");
+        if (!result.ok)
+        {
+            return QueryTable{};
+        }
+        QueryTable structure = std::move(result.data.table);
+        structure.name = table;
+        return structure;
+    }
+
+    bool Connection::RefreshTableStructures()
+    {
+        tableStructures.clear();
+        if (!IsConnected())
+        {
+            return false;
+        }
+
+        std::vector<std::string> names;
+        if (!QueryTableNames(names))
+        {
+            return false;
+        }
+        tableStructures.reserve(names.size());
+
+        bool loadedAll = true;
+        for (const std::string& name : names)
+        {
+            QueryTable structure = QueryTableStructure(name);
+            if (structure.columns.empty())
+            {
+                loadedAll = false;
+                continue;
+            }
+            structure.name = name;
+            tableStructures.push_back(std::move(structure));
+        }
+        return loadedAll;
+    }
+
+    const std::vector<QueryTable>& Connection::GetTableStructures() const noexcept
+    {
+        return tableStructures;
     }
 
     Connection::Connection(bool tempConnect)
@@ -405,7 +786,12 @@ namespace Sql
             return DbResult::NotConnected;
         }
 
-        return ToDbResult(QueryNoReturn(sql));
+        const DbResult result = ToDbResult(QueryNoReturn(sql));
+        if (result == DbResult::Success)
+        {
+            RefreshTableStructures();
+        }
+        return result;
     }
 
     void Connection::SetDDLEnabled(bool enabled) noexcept

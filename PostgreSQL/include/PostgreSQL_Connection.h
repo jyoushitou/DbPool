@@ -7,6 +7,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include <libpq-fe.h>
 
@@ -59,6 +60,9 @@ namespace Sql::PostgreSQL
 
         /// @brief 执行后端原始查询（由基类 Query() 统一做开关检查）
         QueryResult QueryImpl(const std::string& sql) override;
+
+        /// @brief 查询当前数据库中的所有表名
+        bool QueryTableNames(std::vector<std::string>& names) override;
 
     private:
         Connection(const Connection&) = delete;

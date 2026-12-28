@@ -281,6 +281,7 @@ namespace Sql::SQLServer
         dbc = newDbc;
         Connecting = true;
         SetUpdateLastTime();
+        RefreshTableStructures();
         return true;
     }
 
@@ -298,6 +299,7 @@ namespace Sql::SQLServer
             env = SQL_NULL_HENV;
         }
         Connecting = false;
+        tableStructures.clear();
     }
 
     bool Connection::Ping()
@@ -535,6 +537,29 @@ namespace Sql::SQLServer
         SetUpdateLastTime();
         result.ok = true;
         return result;
+    }
+
+    /// @brief 查询当前数据库中的所有表名
+    bool Connection::QueryTableNames(std::vector<std::string>& names)
+    {
+        names.clear();
+        QueryResult result = QueryImpl(
+            "select schema_name(t.schema_id) + '.' + t.name from sys.tables t "
+            "where t.is_ms_shipped = 0 order by schema_name(t.schema_id), t.name;");
+        if (!result.ok)
+        {
+            return false;
+        }
+
+        names.reserve(result.data.rows.size());
+        for (const QueryRow& row : result.data.rows)
+        {
+            if (!row.empty() && row[0].has_value() && !row[0]->empty())
+            {
+                names.push_back(*row[0]);
+            }
+        }
+        return true;
     }
 
 } // namespace Sql::SQLServer

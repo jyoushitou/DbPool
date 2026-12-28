@@ -180,6 +180,8 @@ namespace Sql::MySQL
         // 更新连接状态
         SetUpdateLastTime();
 
+        RefreshTableStructures();
+
         return true;
     }
 
@@ -212,6 +214,7 @@ namespace Sql::MySQL
         }
         // 更新状态
         Connecting = false;
+        tableStructures.clear();
 
         return true;
     }
@@ -514,6 +517,29 @@ namespace Sql::MySQL
     {
         return ConvertResult(
             QueryReturn("select " + columns + " from " + tables + " where " + where + " like " + value + ";"));
+    }
+
+    /// @brief 查询当前数据库中的所有表名
+    bool Connection::QueryTableNames(std::vector<std::string>& names)
+    {
+        names.clear();
+        QueryResult result = QueryImpl(
+            "select table_name from information_schema.tables "
+            "where table_schema = database() and table_type = 'BASE TABLE' order by table_name;");
+        if (!result.ok)
+        {
+            return false;
+        }
+
+        names.reserve(result.data.rows.size());
+        for (const QueryRow& row : result.data.rows)
+        {
+            if (!row.empty() && row[0].has_value() && !row[0]->empty())
+            {
+                names.push_back(*row[0]);
+            }
+        }
+        return true;
     }
 
 } // namespace Sql::MySQL

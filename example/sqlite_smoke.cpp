@@ -19,6 +19,63 @@ namespace
         std::printf("dbpool sqlite smoke test FAILED: %s\n", what);
         return 1;
     }
+
+    class InterfaceProbe : public Sql::Connection
+    {
+    public:
+        explicit InterfaceProbe(Sql::SQLite::Connection& connection)
+            : Sql::Connection(true), connection_(connection)
+        {
+        }
+
+        using Sql::Connection::QueryTableStructure;
+        using Sql::Connection::ValidateValue;
+
+        bool Ping() override
+        {
+            return connection_.Ping();
+        }
+
+        bool QueryNoReturn(const std::string& sql) override
+        {
+            return connection_.QueryNoReturn(sql);
+        }
+
+    protected:
+        bool QuoteValue(const Sql::DbValue& value, std::string& out) const override
+        {
+            if (!value.has_value())
+            {
+                out = "NULL";
+                return true;
+            }
+            out = "'";
+            for (char c : *value)
+            {
+                out += c;
+                if (c == '\'')
+                {
+                    out += '\'';
+                }
+            }
+            out += "'";
+            return true;
+        }
+
+        Sql::QueryResult QueryImpl(const std::string& sql) override
+        {
+            return connection_.Query(sql);
+        }
+
+        bool QueryTableNames(std::vector<std::string>& names) override
+        {
+            names.clear();
+            return true;
+        }
+
+    private:
+        Sql::SQLite::Connection& connection_;
+    };
 } // namespace
 
 int main()
@@ -39,6 +96,10 @@ int main()
     if (!conn.Connect(config))
     {
         return Fail("Connect() failed");
+    }
+    if (!conn.GetTableStructures().empty())
+    {
+        return Fail("new empty database should not contain table structures");
     }
 
     if (!conn.QueryNoReturn(
@@ -80,6 +141,75 @@ int main()
     {
         return Fail("unexpected column constraints");
     }
+
+    InterfaceProbe probe(conn);
+    const Sql::QueryTable structure = probe.QueryTableStructure("users");
+    if (structure.name != "users" || structure.columns != result.data.table.columns ||
+        structure.formats != result.data.table.formats)
+    {
+        return Fail("QueryTableStructure() returned unexpected columns or data formats");
+    }
+    if (structure.constraints.size() != 3 || !structure.constraints[0].primaryKey ||
+        !structure.constraints[0].autoIncrement || structure.constraints[1].nullable ||
+        !structure.constraints[2].nullable)
+    {
+        return Fail("QueryTableStructure() returned unexpected column constraints");
+    }
+    if (!probe.QueryTableStructure("bad;table").columns.empty())
+    {
+        return Fail("QueryTableStructure() accepted an invalid identifier");
+    }
+    if (!conn.RefreshTableStructures() || conn.GetTableStructures().size() != 1 ||
+        conn.GetTableStructures()[0].name != "users" ||
+        conn.GetTableStructures()[0].columns != structure.columns ||
+        conn.GetTableStructures()[0].formats != structure.formats ||
+        conn.GetTableStructures()[0].constraints.size() != 3)
+    {
+        return Fail("RefreshTableStructures() returned unexpected table structures");
+    }
+
+    std::string validationError;
+    if (probe.ValidateValue(Sql::DbValue{}, structure.formats[1], structure.constraints[1], &validationError) ||
+        validationError.empty())
+    {
+        return Fail("ValidateValue() accepted NULL for a NOT NULL column");
+    }
+    if (!probe.ValidateValue(Sql::DbValue{}, structure.formats[2], structure.constraints[2]))
+    {
+        return Fail("ValidateValue() rejected NULL for a nullable column");
+    }
+
+    Sql::QueryColumnConstraint intConstraint;
+    if (!probe.ValidateValue(Sql::DbValue("2147483647"), Sql::DbType::Int32, intConstraint) ||
+        probe.ValidateValue(Sql::DbValue("2147483648"), Sql::DbType::Int32, intConstraint))
+    {
+        return Fail("ValidateValue() integer range check failed");
+    }
+
+    Sql::QueryColumnConstraint unsignedConstraint;
+    unsignedConstraint.unsignedType = true;
+    if (!probe.ValidateValue(Sql::DbValue("4294967295"), Sql::DbType::Int32, unsignedConstraint) ||
+        probe.ValidateValue(Sql::DbValue("-1"), Sql::DbType::Int32, unsignedConstraint))
+    {
+        return Fail("ValidateValue() unsigned integer check failed");
+    }
+
+    Sql::QueryColumnConstraint lengthConstraint;
+    lengthConstraint.maxLength = 3;
+    if (!probe.ValidateValue(Sql::DbValue("abc"), Sql::DbType::String, lengthConstraint) ||
+        probe.ValidateValue(Sql::DbValue("abcd"), Sql::DbType::String, lengthConstraint))
+    {
+        return Fail("ValidateValue() string length check failed");
+    }
+
+    Sql::QueryColumnConstraint decimalConstraint;
+    decimalConstraint.decimals = 2;
+    if (!probe.ValidateValue(Sql::DbValue("12.34"), Sql::DbType::Decimal, decimalConstraint) ||
+        probe.ValidateValue(Sql::DbValue("12.345"), Sql::DbType::Decimal, decimalConstraint))
+    {
+        return Fail("ValidateValue() decimal check failed");
+    }
+
     if (result.data.rows.size() != 3)
     {
         return Fail("unexpected row count");
@@ -125,16 +255,29 @@ int main()
     {
         return Fail("Ping() should fail after DisConnect()");
     }
+    if (!conn.GetTableStructures().empty())
+    {
+        return Fail("DisConnect() did not clear cached table structures");
+    }
 
     if (!conn.Connect(config))
     {
         return Fail("reconnect failed");
+    }
+    if (conn.GetTableStructures().size() != 1 || conn.GetTableStructures()[0].name != "users" ||
+        conn.GetTableStructures()[0].columns.size() != 3)
+    {
+        return Fail("Connect() did not load table structures");
     }
     Sql::QueryResult count = conn.Query("SELECT COUNT(*) FROM users;");
     if (!count.ok || count.data.table.formats.size() != 1 || count.data.table.formats[0] != Sql::DbType::Int32 ||
         count.data.rows.size() != 1 || !count.data.rows[0][0].has_value() || *count.data.rows[0][0] != "3")
     {
         return Fail("query after reconnect failed");
+    }
+    if (conn.Drop("users") != Sql::DbResult::Success || !conn.GetTableStructures().empty())
+    {
+        return Fail("Drop() did not refresh cached table structures");
     }
     conn.DisConnect();
 
