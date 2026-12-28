@@ -78,62 +78,55 @@ namespace Sql::SQLServer
             return message.empty() ? std::string("未知 ODBC 错误") : message;
         }
 
-        /// @brief 将 ODBC SQL 类型码转换为可读的数据格式名
-        std::string SqlServerTypeName(SQLSMALLINT type)
+        /// @brief 将 ODBC SQL 类型码映射为通用数据类型枚举
+        DbType SqlServerTypeName(SQLSMALLINT type)
         {
             switch (type)
             {
             case SQL_CHAR:
-                return "CHAR";
-            case SQL_VARCHAR:
-                return "VARCHAR";
-            case SQL_LONGVARCHAR:
-                return "LONGVARCHAR";
             case SQL_WCHAR:
-                return "WCHAR";
+                return DbType::String;
+            case SQL_VARCHAR:
             case SQL_WVARCHAR:
-                return "WVARCHAR";
+                return DbType::String;
+            case SQL_LONGVARCHAR:
             case SQL_WLONGVARCHAR:
-                return "WLONGVARCHAR";
+                return DbType::String;
             case SQL_DECIMAL:
-                return "DECIMAL";
             case SQL_NUMERIC:
-                return "NUMERIC";
+                return DbType::Decimal;
             case SQL_SMALLINT:
-                return "SMALLINT";
+                return DbType::Int16;
             case SQL_INTEGER:
-                return "INTEGER";
+                return DbType::Int32;
             case SQL_REAL:
-                return "REAL";
+                return DbType::Float;
             case SQL_FLOAT:
-                return "FLOAT";
             case SQL_DOUBLE:
-                return "DOUBLE";
+                return DbType::Double;
             case SQL_BIT:
-                return "BIT";
+                return DbType::Bit;
             case SQL_TINYINT:
-                return "TINYINT";
+                return DbType::Int8;
             case SQL_BIGINT:
-                return "BIGINT";
+                return DbType::Int64;
             case SQL_BINARY:
-                return "BINARY";
             case SQL_VARBINARY:
-                return "VARBINARY";
             case SQL_LONGVARBINARY:
-                return "LONGVARBINARY";
+                return DbType::Binary;
             case SQL_DATE:
             case SQL_TYPE_DATE:
-                return "DATE";
+                return DbType::Date;
             case SQL_TIME:
             case SQL_TYPE_TIME:
-                return "TIME";
+                return DbType::Time;
             case SQL_TIMESTAMP:
             case SQL_TYPE_TIMESTAMP:
-                return "TIMESTAMP";
+                return DbType::DateTime;
             case SQL_GUID:
-                return "GUID";
+                return DbType::Uuid;
             default:
-                return "SQL_TYPE_" + std::to_string(static_cast<int>(type));
+                return DbType::Other;
             }
         }
 

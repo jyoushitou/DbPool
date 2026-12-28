@@ -24,67 +24,71 @@ namespace Sql::PostgreSQL
             return message != nullptr ? std::string(message) : std::string();
         }
 
-        /// @brief 将 PostgreSQL 内置类型 OID 转换为可读的数据格式名
-        std::string PostgreSQLTypeName(Oid oid)
+        /// @brief 将 PostgreSQL 内置类型 OID 映射为通用数据类型枚举
+        DbType PostgreSQLTypeName(Oid oid)
         {
             switch (oid)
             {
             case 16:
-                return "BOOLEAN";
+                return DbType::Boolean;
             case 17:
-                return "BYTEA";
+                return DbType::Binary;
             case 18:
-                return "CHAR";
+                return DbType::String;
             case 19:
-                return "NAME";
+                return DbType::String;
             case 20:
-                return "BIGINT";
+                return DbType::Int64;
             case 21:
-                return "SMALLINT";
+                return DbType::Int16;
             case 23:
-                return "INTEGER";
+                return DbType::Int32;
             case 25:
-                return "TEXT";
+                return DbType::String;
             case 26:
-                return "OID";
+                return DbType::Other;
             case 114:
-                return "JSON";
+                return DbType::Json;
             case 142:
-                return "XML";
+                return DbType::Other;
             case 700:
-                return "REAL";
+                return DbType::Float;
             case 701:
-                return "DOUBLE PRECISION";
+                return DbType::Double;
+            case 705:
+                return DbType::Unknown;
+            case 790:
+                return DbType::Decimal;
             case 1042:
-                return "CHAR";
+                return DbType::String;
             case 1043:
-                return "VARCHAR";
+                return DbType::String;
             case 1082:
-                return "DATE";
+                return DbType::Date;
             case 1083:
-                return "TIME";
+                return DbType::Time;
             case 1114:
-                return "TIMESTAMP";
+                return DbType::DateTime;
             case 1184:
-                return "TIMESTAMP WITH TIME ZONE";
+                return DbType::DateTime;
             case 1186:
-                return "INTERVAL";
+                return DbType::Other;
             case 1266:
-                return "TIME WITH TIME ZONE";
+                return DbType::Time;
             case 1560:
-                return "BIT";
+                return DbType::Bit;
             case 1562:
-                return "BIT VARYING";
+                return DbType::Bit;
             case 1700:
-                return "NUMERIC";
+                return DbType::Decimal;
             case 2950:
-                return "UUID";
+                return DbType::Uuid;
             case 3802:
-                return "JSONB";
+                return DbType::Json;
             case 4072:
-                return "JSONPATH";
+                return DbType::Json;
             default:
-                return "OID:" + std::to_string(static_cast<unsigned int>(oid));
+                return DbType::Other;
             }
         }
     } // namespace

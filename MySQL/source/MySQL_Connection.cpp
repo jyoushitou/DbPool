@@ -10,69 +10,69 @@ namespace Sql::MySQL
 {
     namespace
     {
-        /// @brief 将 MySQL 字段类型转换为可读的数据格式名
-        std::string MySqlTypeName(enum_field_types type)
+        /// @brief 将 MySQL 字段类型映射为通用数据类型枚举
+        DbType MySqlTypeName(enum_field_types type)
         {
             switch (type)
             {
             case MYSQL_TYPE_DECIMAL:
             case MYSQL_TYPE_NEWDECIMAL:
-                return "DECIMAL";
+                return DbType::Decimal;
             case MYSQL_TYPE_TINY:
-                return "TINYINT";
+                return DbType::Int8;
             case MYSQL_TYPE_SHORT:
-                return "SMALLINT";
+                return DbType::Int16;
             case MYSQL_TYPE_LONG:
-                return "INT";
+                return DbType::Int32;
             case MYSQL_TYPE_FLOAT:
-                return "FLOAT";
+                return DbType::Float;
             case MYSQL_TYPE_DOUBLE:
-                return "DOUBLE";
+                return DbType::Double;
             case MYSQL_TYPE_NULL:
-                return "NULL";
+                return DbType::Null;
             case MYSQL_TYPE_TIMESTAMP:
             case MYSQL_TYPE_TIMESTAMP2:
-                return "TIMESTAMP";
+                return DbType::DateTime;
             case MYSQL_TYPE_LONGLONG:
-                return "BIGINT";
+                return DbType::Int64;
             case MYSQL_TYPE_INT24:
-                return "MEDIUMINT";
+                return DbType::Int32;
             case MYSQL_TYPE_DATE:
             case MYSQL_TYPE_NEWDATE:
-                return "DATE";
+                return DbType::Date;
             case MYSQL_TYPE_TIME:
             case MYSQL_TYPE_TIME2:
-                return "TIME";
+                return DbType::Time;
             case MYSQL_TYPE_DATETIME:
             case MYSQL_TYPE_DATETIME2:
-                return "DATETIME";
+                return DbType::DateTime;
             case MYSQL_TYPE_YEAR:
-                return "YEAR";
+                return DbType::Int32;
             case MYSQL_TYPE_VARCHAR:
             case MYSQL_TYPE_VAR_STRING:
-                return "VARCHAR";
+                return DbType::String;
             case MYSQL_TYPE_BIT:
-                return "BIT";
+                return DbType::Bit;
             case MYSQL_TYPE_JSON:
-                return "JSON";
+                return DbType::Json;
             case MYSQL_TYPE_ENUM:
-                return "ENUM";
+                return DbType::String;
             case MYSQL_TYPE_SET:
-                return "SET";
+                return DbType::String;
             case MYSQL_TYPE_TINY_BLOB:
-                return "TINYBLOB";
+                return DbType::Binary;
             case MYSQL_TYPE_MEDIUM_BLOB:
-                return "MEDIUMBLOB";
+                return DbType::Binary;
             case MYSQL_TYPE_LONG_BLOB:
-                return "LONGBLOB";
+                return DbType::Binary;
             case MYSQL_TYPE_BLOB:
-                return "BLOB";
+                return DbType::Binary;
             case MYSQL_TYPE_STRING:
-                return "CHAR";
+                return DbType::String;
             case MYSQL_TYPE_GEOMETRY:
-                return "GEOMETRY";
+                return DbType::Other;
             default:
-                return "UNKNOWN(" + std::to_string(static_cast<int>(type)) + ")";
+                return DbType::Other;
             }
         }
     } // namespace

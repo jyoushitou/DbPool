@@ -6,31 +6,129 @@
 
 #include "SQLite_Connection.h"
 
+#include <cctype>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace Sql::SQLite
 {
     namespace
     {
-        /// @brief 将 SQLite 动态值类型转换为可读的数据格式名
-        const char* SQLiteTypeName(int type)
+        /// @brief 将 SQLite 动态值类型映射为通用数据类型枚举
+        DbType SQLiteValueType(int type)
         {
             switch (type)
             {
             case SQLITE_INTEGER:
-                return "INTEGER";
+                return DbType::Int32;
             case SQLITE_FLOAT:
-                return "REAL";
+                return DbType::Double;
             case SQLITE_TEXT:
-                return "TEXT";
+                return DbType::String;
             case SQLITE_BLOB:
-                return "BLOB";
+                return DbType::Binary;
             case SQLITE_NULL:
-                return "NULL";
+                return DbType::Null;
             default:
-                return "UNKNOWN";
+                return DbType::Unknown;
             }
+        }
+
+        /// @brief 将 SQLite 声明的列类型映射为通用数据类型枚举
+        DbType SQLiteDeclaredType(const char* declared)
+        {
+            if (declared == nullptr)
+            {
+                return DbType::Unknown;
+            }
+
+            std::string type;
+            for (const char* p = declared; *p != '\0' && *p != '('; ++p)
+            {
+                const unsigned char c = static_cast<unsigned char>(*p);
+                if (!std::isspace(c))
+                {
+                    type += static_cast<char>(std::toupper(c));
+                }
+            }
+            if (type.empty())
+            {
+                return DbType::Unknown;
+            }
+
+            const auto contains = [&type](const char* token)
+            { return type.find(token) != std::string::npos; };
+
+            if (contains("BOOL"))
+            {
+                return DbType::Boolean;
+            }
+            if (contains("BIGINT") || contains("INT8"))
+            {
+                return DbType::Int64;
+            }
+            if (contains("SMALLINT") || contains("INT2"))
+            {
+                return DbType::Int16;
+            }
+            if (contains("TINYINT"))
+            {
+                return DbType::Int8;
+            }
+            if (contains("JSON"))
+            {
+                return DbType::Json;
+            }
+            if (contains("UUID") || contains("GUID"))
+            {
+                return DbType::Uuid;
+            }
+            if (contains("DATETIME") || contains("TIMESTAMP"))
+            {
+                return DbType::DateTime;
+            }
+            if (contains("DATE"))
+            {
+                return DbType::Date;
+            }
+            if (contains("TIME"))
+            {
+                return DbType::Time;
+            }
+            if (contains("INTERVAL") || contains("POINT"))
+            {
+                return DbType::Other;
+            }
+            if (contains("INT"))
+            {
+                return DbType::Int32;
+            }
+            if (contains("CHAR") || contains("CLOB") || contains("TEXT"))
+            {
+                return DbType::String;
+            }
+            if (contains("BLOB") || contains("BINARY"))
+            {
+                return DbType::Binary;
+            }
+            if (contains("FLOAT"))
+            {
+                return DbType::Float;
+            }
+            if (contains("REAL") || contains("DOUB"))
+            {
+                return DbType::Double;
+            }
+            if (contains("DECIMAL") || contains("NUMERIC") || contains("DEC") || contains("MONEY"))
+            {
+                return DbType::Decimal;
+            }
+            if (contains("BIT"))
+            {
+                return DbType::Bit;
+            }
+            return DbType::Other;
         }
     } // namespace
 
@@ -200,7 +298,7 @@ namespace Sql::SQLite
             const char* name = sqlite3_column_name(stmt, i);
             result.columns.emplace_back(name != nullptr ? name : "");
             const char* declaredType = sqlite3_column_decltype(stmt, i);
-            result.formats.emplace_back(declaredType != nullptr ? declaredType : "");
+            result.formats.emplace_back(SQLiteDeclaredType(declaredType));
         }
 
         bool firstRow = true;
@@ -210,9 +308,9 @@ namespace Sql::SQLite
             {
                 for (int i = 0; i < columns; ++i)
                 {
-                    if (result.formats[static_cast<size_t>(i)].empty())
+                    if (result.formats[static_cast<size_t>(i)] == DbType::Unknown)
                     {
-                        result.formats[static_cast<size_t>(i)] = SQLiteTypeName(sqlite3_column_type(stmt, i));
+                        result.formats[static_cast<size_t>(i)] = SQLiteValueType(sqlite3_column_type(stmt, i));
                     }
                 }
                 firstRow = false;

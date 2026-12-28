@@ -68,8 +68,8 @@ int main()
     {
         return Fail("unexpected column names");
     }
-    if (result.formats.size() != 3 || result.formats[0] != "INTEGER" || result.formats[1] != "TEXT" ||
-        result.formats[2] != "INTEGER")
+    if (result.formats.size() != 3 || result.formats[0] != Sql::DbType::Int32 ||
+        result.formats[1] != Sql::DbType::String || result.formats[2] != Sql::DbType::Int32)
     {
         return Fail("unexpected column data formats");
     }
@@ -93,7 +93,8 @@ int main()
 
     Sql::QueryResult empty = conn.Query("SELECT id, name FROM users WHERE id < 0;");
     if (!empty.ok || empty.columns.size() != 2 || empty.columns[0] != "id" || empty.columns[1] != "name" ||
-        empty.formats.size() != 2 || empty.formats[0] != "INTEGER" || empty.formats[1] != "TEXT" ||
+        empty.formats.size() != 2 || empty.formats[0] != Sql::DbType::Int32 ||
+        empty.formats[1] != Sql::DbType::String ||
         !empty.table.empty())
     {
         return Fail("empty result set did not keep the column metadata or had unexpected rows");
@@ -121,8 +122,8 @@ int main()
         return Fail("reconnect failed");
     }
     Sql::QueryResult count = conn.Query("SELECT COUNT(*) FROM users;");
-    if (!count.ok || count.formats.size() != 1 || count.formats[0] != "INTEGER" || count.table.size() != 1 ||
-        !count.table[0][0].has_value() || *count.table[0][0] != "3")
+    if (!count.ok || count.formats.size() != 1 || count.formats[0] != Sql::DbType::Int32 ||
+        count.table.size() != 1 || !count.table[0][0].has_value() || *count.table[0][0] != "3")
     {
         return Fail("query after reconnect failed");
     }
