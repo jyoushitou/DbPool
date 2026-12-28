@@ -57,10 +57,40 @@ int main()
         {
             return Fail("DML on a closed connection should return NotConnected");
         }
+        if (conn.Update("t", {{"v", "x"}}, {{"v", Sql::DbCompareOp::Equal, "old"}}) !=
+                Sql::DbResult::NotConnected ||
+            conn.Delete("t") != Sql::DbResult::NotConnected ||
+            conn.DeleteWhere("t", {{"v", Sql::DbCompareOp::Equal, "x"}}) != Sql::DbResult::NotConnected)
+        {
+            return Fail("all DML overrides on a closed connection should return NotConnected");
+        }
         if (conn.ExecuteDDL("CREATE TABLE t (id INTEGER);") != Sql::DbResult::NotConnected)
         {
             return Fail("DDL on a closed connection should return NotConnected");
         }
+        if (conn.Create("t", "id INTEGER") != Sql::DbResult::NotConnected ||
+            conn.Alter("t", "ADD COLUMN v INTEGER") != Sql::DbResult::NotConnected ||
+            conn.Drop("t") != Sql::DbResult::NotConnected)
+        {
+            return Fail("DDL overrides on a closed connection should return NotConnected");
+        }
+        if (conn.Create("bad;table", "id INTEGER") != Sql::DbResult::InvalidParam ||
+            conn.Create("t", "") != Sql::DbResult::InvalidParam ||
+            conn.Alter("t", "") != Sql::DbResult::InvalidParam ||
+            conn.Drop("bad;table") != Sql::DbResult::InvalidParam ||
+            conn.ExecuteDDL("") != Sql::DbResult::InvalidParam)
+        {
+            return Fail("DDL overrides should reject invalid parameters with InvalidParam");
+        }
+        conn.SetDDLEnabled(false);
+        if (conn.Create("t", "id INTEGER") != Sql::DbResult::Disabled ||
+            conn.Alter("t", "ADD COLUMN v INTEGER") != Sql::DbResult::Disabled ||
+            conn.Drop("t") != Sql::DbResult::Disabled ||
+            conn.ExecuteDDL("DROP TABLE t;") != Sql::DbResult::Disabled)
+        {
+            return Fail("DDL overrides should respect SetDDLEnabled(false)");
+        }
+        conn.SetDDLEnabled(true);
         Sql::QueryResult closedQuery = conn.Query("SELECT 1;");
         if (closedQuery.ok || closedQuery.status != Sql::QueryStatus::NotConnected || closedQuery.error.empty())
         {

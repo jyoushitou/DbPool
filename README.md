@@ -426,6 +426,9 @@ DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop
 表名会做标识符校验；`definition` 和 `action` 仍是 DDL SQL 片段，只能传入可信内容。这个开关不会限制
 `QueryNoReturn` 直接执行任意 SQL。
 
+MySQL 适配组件对上述 DML 与 DDL 接口均提供原生实现：直接在 MySQL 连接内完成参数校验、值转义和 SQL 拼装，
+通过 `mysql_real_query` 执行；DML/DDL 的参数校验顺序、DDL 开关状态、返回码和 DDL 成功后的表结构刷新与基类一致。
+
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
 禁用时会返回 `ok=false`、`status=Sql::QueryStatus::Disabled` 且不执行 SQL。该开关作用于 `Query()` 以及接收原始
 SQL 片段的 `Select`、

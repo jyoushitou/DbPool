@@ -75,6 +75,12 @@ namespace Sql::MySQL
                 return DbType::Other;
             }
         }
+
+        /// @brief 字符串是否包含 NUL 字节
+        bool ContainsNull(const std::string& value)
+        {
+            return value.find('\0') != std::string::npos;
+        }
     } // namespace
 
     /// @brief      构造函数
@@ -307,6 +313,122 @@ namespace Sql::MySQL
         result = ConvertResult(res);
         SetUpdateLastTime();
         return result;
+    }
+
+    DbResult Connection::ExecuteNoResult(const std::string& sql)
+    {
+        if (!Connecting || !conn)
+        {
+            return DbResult::NotConnected;
+        }
+
+        if (mysql_real_query(conn, sql.data(), static_cast<unsigned long>(sql.size())) != 0)
+        {
+            Utils::Out::Release::outErr(mysql_error(conn));
+            return DbResult::Failed;
+        }
+
+        SetUpdateLastTime();
+        return DbResult::Success;
+    }
+
+    bool Connection::AppendValueLiteral(const DbValue& value, std::string& sql) const
+    {
+        if (!value.has_value())
+        {
+            sql += "NULL";
+            return true;
+        }
+        if (!Connecting || !conn || ContainsNull(*value))
+        {
+            return false;
+        }
+
+        const std::size_t begin = sql.size();
+        sql.push_back('\'');
+        sql.resize(begin + value->size() * 2 + 2);
+        const unsigned long length = mysql_real_escape_string(
+            conn, sql.data() + begin + 1, value->data(), static_cast<unsigned long>(value->size()));
+        sql.resize(begin + 1 + length);
+        sql.push_back('\'');
+        return true;
+    }
+
+    DbResult Connection::AppendConditionsSql(const std::vector<DbCondition>& conditions, std::string& sql) const
+    {
+        if (conditions.empty())
+        {
+            return DbResult::InvalidParam;
+        }
+
+        for (std::size_t i = 0; i < conditions.size(); ++i)
+        {
+            const DbCondition& condition = conditions[i];
+            if (!ValidateIdentifier(condition.column) ||
+                (condition.value.has_value() && ContainsNull(*condition.value)))
+            {
+                return DbResult::InvalidParam;
+            }
+
+            if (i != 0)
+            {
+                sql += " and ";
+            }
+            sql += condition.column;
+
+            if (!condition.value.has_value())
+            {
+                if (condition.op == DbCompareOp::Equal)
+                {
+                    sql += " is null";
+                }
+                else if (condition.op == DbCompareOp::NotEqual)
+                {
+                    sql += " is not null";
+                }
+                else
+                {
+                    return DbResult::InvalidParam;
+                }
+                continue;
+            }
+
+            const char* op = nullptr;
+            switch (condition.op)
+            {
+            case DbCompareOp::Equal:
+                op = " = ";
+                break;
+            case DbCompareOp::NotEqual:
+                op = " <> ";
+                break;
+            case DbCompareOp::Less:
+                op = " < ";
+                break;
+            case DbCompareOp::LessEqual:
+                op = " <= ";
+                break;
+            case DbCompareOp::Greater:
+                op = " > ";
+                break;
+            case DbCompareOp::GreaterEqual:
+                op = " >= ";
+                break;
+            case DbCompareOp::Like:
+                op = " like ";
+                break;
+            default:
+                return DbResult::InvalidParam;
+            }
+
+            sql += op;
+            if (!AppendValueLiteral(condition.value, sql))
+            {
+                return DbResult::Failed;
+            }
+        }
+
+        return DbResult::Success;
     }
 
     /// @brief      执行 SQL 并转换为通用结果集
@@ -682,6 +804,232 @@ namespace Sql::MySQL
             }
         }
         return true;
+    }
+
+    /// @brief      插入一行数据
+    DbResult Connection::Insert(const std::string& table, const std::vector<DbFieldValue>& fields)
+    {
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+        if (!ValidateIdentifier(table) || fields.empty())
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::size_t reserveSize = 32 + table.size();
+        for (const DbFieldValue& field : fields)
+        {
+            if (!ValidateIdentifier(field.column) ||
+                (field.value.has_value() && ContainsNull(*field.value)))
+            {
+                return DbResult::InvalidParam;
+            }
+            reserveSize += field.column.size() + 2;
+            reserveSize += field.value.has_value() ? field.value->size() * 2 + 2 : 4;
+        }
+
+        std::string sql;
+        sql.reserve(reserveSize);
+        sql += "insert into ";
+        sql += table;
+        sql += " (";
+        for (std::size_t i = 0; i < fields.size(); ++i)
+        {
+            if (i != 0)
+            {
+                sql += ", ";
+            }
+            sql += fields[i].column;
+        }
+        sql += ") values (";
+        for (std::size_t i = 0; i < fields.size(); ++i)
+        {
+            if (i != 0)
+            {
+                sql += ", ";
+            }
+            if (!AppendValueLiteral(fields[i].value, sql))
+            {
+                return DbResult::Failed;
+            }
+        }
+        sql += ");";
+        return ExecuteNoResult(sql);
+    }
+
+    /// @brief      更新满足条件的数据
+    DbResult Connection::Update(const std::string& table, const std::vector<DbFieldValue>& fields,
+                                const std::vector<DbCondition>& conditions)
+    {
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+        if (!ValidateIdentifier(table) || fields.empty())
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::size_t reserveSize = 40 + table.size();
+        for (const DbFieldValue& field : fields)
+        {
+            if (!ValidateIdentifier(field.column) ||
+                (field.value.has_value() && ContainsNull(*field.value)))
+            {
+                return DbResult::InvalidParam;
+            }
+            reserveSize += field.column.size() + 4;
+            reserveSize += field.value.has_value() ? field.value->size() * 2 + 2 : 4;
+        }
+
+        std::string sql;
+        sql.reserve(reserveSize);
+        sql += "update ";
+        sql += table;
+        sql += " set ";
+        for (std::size_t i = 0; i < fields.size(); ++i)
+        {
+            if (i != 0)
+            {
+                sql += ", ";
+            }
+            sql += fields[i].column;
+            sql += " = ";
+            if (!AppendValueLiteral(fields[i].value, sql))
+            {
+                return DbResult::Failed;
+            }
+        }
+        sql += " where ";
+        const DbResult conditionStatus = AppendConditionsSql(conditions, sql);
+        if (conditionStatus != DbResult::Success)
+        {
+            return conditionStatus;
+        }
+        return ExecuteNoResult(sql);
+    }
+
+    /// @brief      删除表内全部数据
+    DbResult Connection::Delete(const std::string& table)
+    {
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+        if (!ValidateIdentifier(table))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(16 + table.size());
+        sql += "delete from ";
+        sql += table;
+        return ExecuteNoResult(sql);
+    }
+
+    /// @brief      按条件删除数据
+    DbResult Connection::DeleteWhere(const std::string& table, const std::vector<DbCondition>& conditions)
+    {
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+        if (!ValidateIdentifier(table))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(32 + table.size());
+        sql += "delete from ";
+        sql += table;
+        sql += " where ";
+        const DbResult conditionStatus = AppendConditionsSql(conditions, sql);
+        if (conditionStatus != DbResult::Success)
+        {
+            return conditionStatus;
+        }
+        return ExecuteNoResult(sql);
+    }
+
+    /// @brief      创建表
+    DbResult Connection::Create(const std::string& table, const std::string& definition)
+    {
+        if (!ValidateIdentifier(table) || definition.empty() || ContainsNull(definition))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(24 + table.size() + definition.size());
+        sql += "create table ";
+        sql += table;
+        sql += " (";
+        sql += definition;
+        sql += ");";
+        return ExecuteDDL(sql);
+    }
+
+    /// @brief      修改表结构
+    DbResult Connection::Alter(const std::string& table, const std::string& action)
+    {
+        if (!ValidateIdentifier(table) || action.empty() || ContainsNull(action))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(20 + table.size() + action.size());
+        sql += "alter table ";
+        sql += table;
+        sql += " ";
+        sql += action;
+        sql += ";";
+        return ExecuteDDL(sql);
+    }
+
+    /// @brief      删除表
+    DbResult Connection::Drop(const std::string& table)
+    {
+        if (!ValidateIdentifier(table))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(14 + table.size());
+        sql += "drop table ";
+        sql += table;
+        sql += ";";
+        return ExecuteDDL(sql);
+    }
+
+    /// @brief      执行 DDL 语句
+    DbResult Connection::ExecuteDDL(const std::string& sql)
+    {
+        if (!IsDDLEnabled())
+        {
+            Utils::Out::Release::outErr("DDL 接口已禁用，拒绝执行 DDL");
+            return DbResult::Disabled;
+        }
+        if (sql.empty() || ContainsNull(sql))
+        {
+            return DbResult::InvalidParam;
+        }
+        if (!IsConnected())
+        {
+            return DbResult::NotConnected;
+        }
+
+        const DbResult result = ExecuteNoResult(sql);
+        if (result == DbResult::Success)
+        {
+            RefreshTableStructures();
+        }
+        return result;
     }
 
 } // namespace Sql::MySQL
