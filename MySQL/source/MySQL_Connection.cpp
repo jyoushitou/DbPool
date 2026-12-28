@@ -534,6 +534,35 @@ namespace Sql::MySQL
             QueryReturn("select " + columns + " from " + tables + " where " + where + " like " + value + ";"));
     }
 
+    /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
+    QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
+                                       const DbCondition& condition)
+    {
+        if (condition.op != DbCompareOp::Like)
+        {
+            QueryResult result;
+            result.error = "SelectLike 条件运算符必须为 LIKE";
+            return result;
+        }
+        if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
+        {
+            QueryResult result;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string where;
+        const DbResult conditionStatus = BuildConditionsSql(std::vector<DbCondition>{condition}, where);
+        if (conditionStatus != DbResult::Success)
+        {
+            QueryResult result;
+            result.error = "查询条件校验失败";
+            return result;
+        }
+
+        return ConvertResult(QueryReturn("select " + columns + " from " + tables + " where " + where + ";"));
+    }
+
     /// @brief 查询当前数据库中的所有表名
     bool Connection::QueryTableNames(std::vector<std::string>& names)
     {

@@ -83,6 +83,9 @@ namespace Sql::MySQL
         /// @brief      模糊查询
         QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
                                const std::string& value) override;
+        /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
+        QueryResult SelectLike(const std::string& columns, const std::string& tables,
+                               const DbCondition& condition) override;
 
         // === 其他 ===
         /// @brief      日志归档（未实现）

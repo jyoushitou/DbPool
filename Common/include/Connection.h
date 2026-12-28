@@ -85,6 +85,15 @@ namespace Sql
         virtual QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
                                        const std::string& value);
 
+        /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
+        /// @param[in]  columns   列名，支持 "*"
+        /// @param[in]  tables    表名
+        /// @param[in]  condition LIKE 条件；op 必须为 DbCompareOp::Like
+        /// @return     通用查询结果
+        /// @note       不受 SetRawQueryEnabled 开关限制
+        virtual QueryResult SelectLike(const std::string& columns, const std::string& tables,
+                                       const DbCondition& condition);
+
         /// @brief      获取当前数据库下所有表的结构
         /// @return     表结构数组的只读引用；未连接时为空
         const std::vector<QueryTable>& GetTableStructures() const noexcept;

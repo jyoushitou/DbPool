@@ -259,6 +259,26 @@ int main()
         return Fail("generic SelectLike() failed");
     }
 
+    Sql::QueryResult safeLike = baseConnection.SelectLike(
+        "id, name", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Like, "a%"});
+    if (!safeLike.ok || safeLike.data.rows.size() != 1 || !safeLike.data.rows[0][1].has_value() ||
+        *safeLike.data.rows[0][1] != "alice")
+    {
+        return Fail("safe SelectLike() failed");
+    }
+    Sql::QueryResult wrongLikeOp = baseConnection.SelectLike(
+        "id", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Equal, "alice"});
+    if (wrongLikeOp.ok || wrongLikeOp.error.empty())
+    {
+        return Fail("SelectLike() accepted a non-LIKE condition");
+    }
+    Sql::QueryResult quotedLike = baseConnection.SelectLike(
+        "id", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Like, "%' OR '1'='1"});
+    if (!quotedLike.ok || !quotedLike.data.rows.empty())
+    {
+        return Fail("safe SelectLike() pattern was not escaped");
+    }
+
     conn.SetRawQueryEnabled(false);
     Sql::QueryResult blockedSelect = baseConnection.Select("id", "users");
     Sql::QueryResult blockedWhere = baseConnection.SelectWhere("id", "users", "id = 1");
@@ -272,6 +292,14 @@ int main()
     if (!safeWhileDisabled.ok || safeWhileDisabled.data.rows.size() != 1)
     {
         return Fail("safe SelectWhere() should work while raw query is disabled");
+    }
+    Sql::QueryResult safeLikeWhileDisabled = baseConnection.SelectLike(
+        "id, name", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Like, "a%"});
+    if (!safeLikeWhileDisabled.ok || safeLikeWhileDisabled.data.rows.size() != 1 ||
+        !safeLikeWhileDisabled.data.rows[0][1].has_value() ||
+        *safeLikeWhileDisabled.data.rows[0][1] != "alice")
+    {
+        return Fail("safe SelectLike() should work while raw query is disabled");
     }
     conn.SetRawQueryEnabled(true);
 
