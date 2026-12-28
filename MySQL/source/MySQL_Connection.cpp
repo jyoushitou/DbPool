@@ -76,6 +76,11 @@ namespace Sql::MySQL
             }
         }
 
+        /// @brief 字符串是否包含 NUL 字节
+        bool ContainsNull(const std::string& value)
+        {
+            return value.find('\0') != std::string::npos;
+        }
     } // namespace
 
     /// @brief      构造函数
@@ -442,6 +447,57 @@ namespace Sql::MySQL
             }
         }
         return true;
+    }
+
+    /// @brief      创建表并追加 MySQL 表级选项
+    DbResult Connection::Create(const std::string& table, const std::string& definition,
+                                const std::string& tableOptions)
+    {
+        if (!ValidateIdentifier(table) || definition.empty() || ContainsNull(definition) ||
+            ContainsNull(tableOptions))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(24 + table.size() + definition.size() + tableOptions.size());
+        sql += "create table ";
+        sql += table;
+        sql += " (";
+        sql += definition;
+        sql += ")";
+        if (!tableOptions.empty())
+        {
+            sql += " ";
+            sql += tableOptions;
+        }
+        sql += ";";
+        return ExecuteDDL(sql);
+    }
+
+    /// @brief      使用 SELECT 结果创建表（CREATE TABLE ... AS SELECT）
+    DbResult Connection::CreateAs(const std::string& table, const std::string& selectSql,
+                                  const std::string& tableOptions)
+    {
+        if (!ValidateIdentifier(table) || selectSql.empty() || ContainsNull(selectSql) ||
+            ContainsNull(tableOptions))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(32 + table.size() + selectSql.size() + tableOptions.size());
+        sql += "create table ";
+        sql += table;
+        if (!tableOptions.empty())
+        {
+            sql += " ";
+            sql += tableOptions;
+        }
+        sql += " as ";
+        sql += selectSql;
+        sql += ";";
+        return ExecuteDDL(sql);
     }
 
 } // namespace Sql::MySQL

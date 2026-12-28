@@ -426,8 +426,38 @@ DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop
 表名会做标识符校验；`definition` 和 `action` 仍是 DDL SQL 片段，只能传入可信内容。这个开关不会限制
 `QueryNoReturn` 直接执行任意 SQL。
 
-MySQL 适配组件复用基类的 DML 与 DDL 校验和 SQL 拼装逻辑，底层执行仍通过 MySQL 原生 `QueryNoReturn()` 的
-`mysql_real_query` 路径，不重复实现高层接口。
+MySQL 适配组件复用基类的通用 DDL 校验和 SQL 拼装逻辑，底层执行仍通过 MySQL 原生 `QueryNoReturn()` 的
+`mysql_real_query` 路径。基类通用示例：
+
+```cpp
+conn.Create("users", "id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(64) NOT NULL");
+// create table users (...)；
+
+conn.Alter("users", "ADD COLUMN age INT NULL");
+// alter table users ADD COLUMN age INT NULL；
+
+conn.Drop("users");
+// drop table users；
+```
+
+MySQL 适配组件还提供两个专属 DDL 接口：
+
+- `Create(table, definition, tableOptions)`：创建表并追加 MySQL 表级选项。
+- `CreateAs(table, selectSql, tableOptions = "")`：通过 SELECT 结果创建表（`CREATE TABLE ... AS SELECT`）。
+
+```cpp
+conn.Create("users",
+            "id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(64) NOT NULL",
+            "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+conn.CreateAs("users_backup", "SELECT * FROM users", "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+// create table users_backup ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 as SELECT * FROM users;
+```
+
+这两个接口仍调用基类 `ExecuteDDL()`，因此受 `SetDDLEnabled()` 开关控制，并保持相同的返回码与表结构刷新行为。
+`definition`、`tableOptions` 和 `selectSql` 会原样拼接到 SQL，必须来自可信代码，且片段无需以分号结尾。
+`Alter(table, action)` 的 `action` 已经可以传入 MySQL 专属子句（如 `ENGINE=InnoDB`）；更复杂的完整 DDL 仍可使用
+`ExecuteDDL(sql)`。
 
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
 禁用时会返回 `ok=false`、`status=Sql::QueryStatus::Disabled` 且不执行 SQL。该开关作用于 `Query()` 以及接收原始

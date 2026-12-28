@@ -73,6 +73,31 @@ namespace Sql::MySQL
         /// @brief      执行无返回结果的语句
         bool QueryNoReturn(const std::string& sql) override;
 
+        // === MySQL 专属 DDL 扩展 ===
+
+        /// @brief      保留基类的 Create(table, definition)
+        using Sql::Connection::Create;
+
+        /// @brief      创建表并追加 MySQL 表级选项
+        /// @param[in]  table        表名
+        /// @param[in]  definition   列定义与约束，如 "id BIGINT PRIMARY KEY, name VARCHAR(64)"
+        /// @param[in]  tableOptions 表级选项，如 "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"；可为空
+        /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
+        /// @warning    definition 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
+        /// @note       片段无需以分号结尾
+        DbResult Create(const std::string& table, const std::string& definition,
+                        const std::string& tableOptions);
+
+        /// @brief      使用 SELECT 结果创建表（CREATE TABLE ... AS SELECT）
+        /// @param[in]  table        新表名
+        /// @param[in]  selectSql    查询 SQL 片段，如 "SELECT * FROM users"
+        /// @param[in]  tableOptions 表级选项，如 "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"；可为空
+        /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
+        /// @warning    selectSql 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
+        /// @note       selectSql 无需以分号结尾
+        DbResult CreateAs(const std::string& table, const std::string& selectSql,
+                          const std::string& tableOptions = std::string());
+
         // === 其他 ===
         /// @brief      日志归档（未实现）
         bool InsertLog();

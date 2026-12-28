@@ -22,6 +22,23 @@ namespace
         std::printf("dbpool smoke test FAILED: %s\n", what);
         return 1;
     }
+
+    /// @brief 捕获 MySQL 专属 DDL 方法生成的 SQL
+    class DdlCaptureConnection : public Sql::MySQL::Connection
+    {
+    public:
+        DdlCaptureConnection() : Sql::MySQL::Connection(true)
+        {
+        }
+
+        Sql::DbResult ExecuteDDL(const std::string& sql) override
+        {
+            lastSql = sql;
+            return Sql::DbResult::Success;
+        }
+
+        std::string lastSql;
+    };
 } // namespace
 
 int main()
@@ -31,6 +48,43 @@ int main()
         !config.password.empty() || !config.database.empty() || config.connectTimeoutSeconds != 5)
     {
         return Fail("unexpected default MySQL Config");
+    }
+
+    // MySQL 专属 DDL 扩展生成的 SQL
+    {
+        DdlCaptureConnection ddlCapture;
+        if (ddlCapture.Create("users", "id BIGINT PRIMARY KEY, name VARCHAR(64)",
+                              "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4") != Sql::DbResult::Success ||
+            ddlCapture.lastSql !=
+                "create table users (id BIGINT PRIMARY KEY, name VARCHAR(64)) "
+                "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;")
+        {
+            return Fail("Create() with MySQL table options generated unexpected SQL");
+        }
+        if (ddlCapture.CreateAs("users_copy", "SELECT * FROM users",
+                                "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4") != Sql::DbResult::Success ||
+            ddlCapture.lastSql !=
+                "create table users_copy ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 as SELECT * FROM users;")
+        {
+            return Fail("CreateAs() generated unexpected SQL");
+        }
+        if (ddlCapture.CreateAs("users_copy", "SELECT * FROM users") != Sql::DbResult::Success ||
+            ddlCapture.lastSql != "create table users_copy as SELECT * FROM users;")
+        {
+            return Fail("CreateAs() without table options generated unexpected SQL");
+        }
+        if (ddlCapture.Create("users", "id INT", "") != Sql::DbResult::Success ||
+            ddlCapture.lastSql != "create table users (id INT);")
+        {
+            return Fail("Create() without table options generated unexpected SQL");
+        }
+        if (ddlCapture.Create("bad;table", "id INT", "ENGINE=InnoDB") != Sql::DbResult::InvalidParam ||
+            ddlCapture.CreateAs("copy", "", "") != Sql::DbResult::InvalidParam ||
+            ddlCapture.CreateAs("copy", "SELECT 1", std::string("ENGINE=InnoDB") + '\0') !=
+                Sql::DbResult::InvalidParam)
+        {
+            return Fail("MySQL DDL extensions should reject invalid parameters");
+        }
     }
 
     // 1) MySQL 单连接：不连库也能构造/析构，且状态正确
@@ -74,6 +128,11 @@ int main()
         {
             return Fail("DDL interfaces on a closed connection should return NotConnected");
         }
+        if (conn.Create("t", "id INTEGER", "ENGINE=InnoDB") != Sql::DbResult::NotConnected ||
+            conn.CreateAs("t", "SELECT 1", "ENGINE=InnoDB") != Sql::DbResult::NotConnected)
+        {
+            return Fail("MySQL DDL extensions on a closed connection should return NotConnected");
+        }
         if (conn.Create("bad;table", "id INTEGER") != Sql::DbResult::InvalidParam ||
             conn.Create("t", "") != Sql::DbResult::InvalidParam ||
             conn.Alter("t", "") != Sql::DbResult::InvalidParam ||
@@ -82,6 +141,14 @@ int main()
         {
             return Fail("DDL interfaces should reject invalid parameters with InvalidParam");
         }
+        if (conn.Create("t", "", "ENGINE=InnoDB") != Sql::DbResult::InvalidParam ||
+            conn.CreateAs("bad;table", "SELECT 1", "") != Sql::DbResult::InvalidParam ||
+            conn.CreateAs("t", "", "ENGINE=InnoDB") != Sql::DbResult::InvalidParam ||
+            conn.CreateAs("t", "SELECT 1", std::string("ENGINE=InnoDB") + '\0') !=
+                Sql::DbResult::InvalidParam)
+        {
+            return Fail("MySQL DDL extensions should reject invalid parameters");
+        }
         conn.SetDDLEnabled(false);
         if (conn.Create("t", "id INTEGER") != Sql::DbResult::Disabled ||
             conn.Alter("t", "ADD COLUMN v INTEGER") != Sql::DbResult::Disabled ||
@@ -89,6 +156,11 @@ int main()
             conn.ExecuteDDL("DROP TABLE t;") != Sql::DbResult::Disabled)
         {
             return Fail("DDL interfaces should respect SetDDLEnabled(false)");
+        }
+        if (conn.Create("t", "id INTEGER", "ENGINE=InnoDB") != Sql::DbResult::Disabled ||
+            conn.CreateAs("t", "SELECT 1", "ENGINE=InnoDB") != Sql::DbResult::Disabled)
+        {
+            return Fail("MySQL DDL extensions should respect SetDDLEnabled(false)");
         }
         conn.SetDDLEnabled(true);
         Sql::QueryResult closedQuery = conn.Query("SELECT 1;");
