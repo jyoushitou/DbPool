@@ -459,6 +459,36 @@ conn.CreateAs("users_backup", "SELECT * FROM users", "ENGINE=InnoDB DEFAULT CHAR
 `Alter(table, action)` 的 `action` 已经可以传入 MySQL 专属子句（如 `ENGINE=InnoDB`）；更复杂的完整 DDL 仍可使用
 `ExecuteDDL(sql)`。
 
+PostgreSQL 适配组件同样提供 `Create(table, definition, tableOptions)` 与
+`CreateAs(table, selectSql, tableOptions = "")`：
+
+```cpp
+conn.Create("users", "id BIGINT PRIMARY KEY, name VARCHAR(64)",
+            "WITH (fillfactor=70) TABLESPACE fastspace");
+
+conn.CreateAs("users_backup", "SELECT * FROM users", "TABLESPACE fastspace");
+// create table users_backup TABLESPACE fastspace as SELECT * FROM users;
+```
+
+`tableOptions` 可使用 PostgreSQL 的 `USING`、`WITH (...)`、`TABLESPACE ...` 等表级选项；CTAS 的
+`WITH [NO] DATA` 等完整语法可通过 `ExecuteDDL(sql)` 执行。上述接口同样受 DDL 开关控制，并保持相同的
+参数校验、返回码和表结构刷新行为。
+
+PostgreSQL 表名支持 schema 限定形式，如 `analytics.users`。schema 级 DDL 提供：
+
+- `CreateSchema(schema, options = "")`：`options` 可传 `AUTHORIZATION myrole` 等片段。
+- `AlterSchema(schema, action)`：如 `RENAME TO archive`、`OWNER TO myrole`。
+- `DropSchema(schema, cascade = false)`：`cascade=true` 时追加 `CASCADE`。
+
+```cpp
+conn.CreateSchema("analytics", "AUTHORIZATION myrole");
+conn.Create("analytics.users", "id BIGINT PRIMARY KEY", "WITH (fillfactor=70)");
+conn.AlterSchema("analytics", "OWNER TO data_owner");
+conn.DropSchema("analytics", true);
+```
+
+这些接口同样通过 `ExecuteDDL()` 执行，受 DDL 开关控制，并保持相同的返回码和表结构刷新行为。
+
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
 禁用时会返回 `ok=false`、`status=Sql::QueryStatus::Disabled` 且不执行 SQL。该开关作用于 `Query()` 以及接收原始
 SQL 片段的 `Select`、

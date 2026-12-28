@@ -7,6 +7,7 @@
 #include "PostgreSQL_Connection.h"
 
 #include <cstdio>
+#include <string>
 
 int main()
 {
@@ -30,6 +31,52 @@ int main()
         std::printf("dbpool postgresql smoke test FAILED: query on closed connection should fail\n");
         return 1;
     }
+
+    if (conn.Create("users", "id BIGINT PRIMARY KEY", "WITH (fillfactor=70)") != Sql::DbResult::NotConnected ||
+        conn.CreateAs("users_backup", "SELECT * FROM users", "TABLESPACE fastspace") !=
+            Sql::DbResult::NotConnected ||
+        conn.Create("analytics.users", "id BIGINT PRIMARY KEY", "WITH (fillfactor=70)") !=
+            Sql::DbResult::NotConnected ||
+        conn.CreateAs("analytics.users_backup", "SELECT * FROM analytics.users") !=
+            Sql::DbResult::NotConnected)
+    {
+        std::printf("dbpool postgresql smoke test FAILED: DDL extensions on closed connection should fail\n");
+        return 1;
+    }
+    if (conn.CreateSchema("analytics", "AUTHORIZATION postgres") != Sql::DbResult::NotConnected ||
+        conn.AlterSchema("analytics", "RENAME TO archive") != Sql::DbResult::NotConnected ||
+        conn.DropSchema("analytics") != Sql::DbResult::NotConnected ||
+        conn.DropSchema("analytics", true) != Sql::DbResult::NotConnected)
+    {
+        std::printf("dbpool postgresql smoke test FAILED: schema DDL on closed connection should fail\n");
+        return 1;
+    }
+    if (conn.Create("bad;table", "id BIGINT", "WITH (fillfactor=70)") != Sql::DbResult::InvalidParam ||
+        conn.Create("users", "", "WITH (fillfactor=70)") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("users_backup", "", "") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("users_backup", "SELECT 1", std::string("TABLESPACE fastspace") + '\0') !=
+            Sql::DbResult::InvalidParam ||
+        conn.CreateSchema("analytics.archive") != Sql::DbResult::InvalidParam ||
+        conn.CreateSchema("bad;schema") != Sql::DbResult::InvalidParam ||
+        conn.CreateSchema("analytics", std::string("AUTHORIZATION postgres") + '\0') !=
+            Sql::DbResult::InvalidParam ||
+        conn.AlterSchema("analytics", "") != Sql::DbResult::InvalidParam ||
+        conn.DropSchema("") != Sql::DbResult::InvalidParam)
+    {
+        std::printf("dbpool postgresql smoke test FAILED: DDL extensions should reject invalid parameters\n");
+        return 1;
+    }
+    conn.SetDDLEnabled(false);
+    if (conn.Create("users", "id BIGINT", "WITH (fillfactor=70)") != Sql::DbResult::Disabled ||
+        conn.CreateAs("users_backup", "SELECT * FROM users") != Sql::DbResult::Disabled ||
+        conn.CreateSchema("analytics") != Sql::DbResult::Disabled ||
+        conn.AlterSchema("analytics", "RENAME TO archive") != Sql::DbResult::Disabled ||
+        conn.DropSchema("analytics", true) != Sql::DbResult::Disabled)
+    {
+        std::printf("dbpool postgresql smoke test FAILED: DDL extensions should respect SetDDLEnabled(false)\n");
+        return 1;
+    }
+    conn.SetDDLEnabled(true);
 
     std::printf("dbpool postgresql smoke test passed\n");
     return 0;
