@@ -227,7 +227,7 @@ namespace Sql::PostgreSQL
         }
 
         const int rows = PQntuples(native);
-        result.rows.reserve(static_cast<size_t>(rows));
+        result.table.reserve(static_cast<size_t>(rows));
         for (int row = 0; row < rows; ++row)
         {
             QueryRow values;
@@ -244,7 +244,7 @@ namespace Sql::PostgreSQL
                         std::string(PQgetvalue(native, row, column), static_cast<size_t>(PQgetlength(native, row, column))));
                 }
             }
-            result.rows.push_back(std::move(values));
+            result.table.push_back(std::move(values));
         }
 
         PQclear(native);

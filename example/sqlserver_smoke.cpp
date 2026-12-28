@@ -70,8 +70,8 @@ int main()
     }
 
     Sql::QueryResult one = liveConn.Query("SELECT 1 AS one;");
-    if (!one.ok || one.rows.size() != 1 || one.rows[0].size() != 1 || !one.rows[0][0].has_value() ||
-        *one.rows[0][0] != "1")
+    if (!one.ok || one.columns.size() != 1 || one.columns[0] != "one" || one.table.size() != 1 ||
+        one.table[0].size() != 1 || !one.table[0][0].has_value() || *one.table[0][0] != "1")
     {
         return Fail("live SELECT 1 failed");
     }
@@ -86,15 +86,15 @@ int main()
 
     Sql::QueryResult rows =
         liveConn.Query("SELECT id, name, CAST(NULL AS INT) AS score FROM #dbpool_sqlserver_smoke ORDER BY id;");
-    if (!rows.ok || rows.columns.size() != 3 || rows.rows.size() != 2)
+    if (!rows.ok || rows.columns.size() != 3 || rows.table.size() != 2)
     {
         return Fail("live result set shape unexpected");
     }
-    if (!rows.rows[0][1].has_value() || *rows.rows[0][1] != "alice" || rows.rows[0][2].has_value())
+    if (!rows.table[0][1].has_value() || *rows.table[0][1] != "alice" || rows.table[0][2].has_value())
     {
         return Fail("live first row unexpected");
     }
-    if (!rows.rows[1][1].has_value() || *rows.rows[1][1] != "bob")
+    if (!rows.table[1][1].has_value() || *rows.table[1][1] != "bob")
     {
         return Fail("live second row unexpected");
     }

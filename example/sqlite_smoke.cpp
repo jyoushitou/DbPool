@@ -68,22 +68,35 @@ int main()
     {
         return Fail("unexpected column names");
     }
-    if (result.rows.size() != 3)
+    if (result.table.size() != 3)
     {
         return Fail("unexpected row count");
     }
-    if (!result.rows[0][0].has_value() || *result.rows[0][0] != "1" || !result.rows[0][1].has_value() ||
-        *result.rows[0][1] != "alice" || !result.rows[0][2].has_value() || *result.rows[0][2] != "10")
+    if (!result.table[0][0].has_value() || *result.table[0][0] != "1" || !result.table[0][1].has_value() ||
+        *result.table[0][1] != "alice" || !result.table[0][2].has_value() || *result.table[0][2] != "10")
     {
         return Fail("unexpected first row");
     }
-    if (!result.rows[1][1].has_value() || *result.rows[1][1] != "bob")
+    if (!result.table[1][1].has_value() || *result.table[1][1] != "bob")
     {
         return Fail("unexpected second row");
     }
-    if (result.rows[2][2].has_value())
+    if (result.table[2][2].has_value())
     {
         return Fail("NULL value was not preserved");
+    }
+
+    Sql::QueryResult empty = conn.Query("SELECT id, name FROM users WHERE id < 0;");
+    if (!empty.ok || empty.columns.size() != 2 || empty.columns[0] != "id" || empty.columns[1] != "name" ||
+        !empty.table.empty())
+    {
+        return Fail("empty result set did not keep the column names or had unexpected rows");
+    }
+
+    Sql::QueryResult noResult = conn.Query("UPDATE users SET score = score WHERE id < 0;");
+    if (!noResult.ok || !noResult.columns.empty() || !noResult.table.empty())
+    {
+        return Fail("statement without result set should have empty columns and table");
     }
 
     if (!conn.Ping())
@@ -102,7 +115,7 @@ int main()
         return Fail("reconnect failed");
     }
     Sql::QueryResult count = conn.Query("SELECT COUNT(*) FROM users;");
-    if (!count.ok || count.rows.size() != 1 || !count.rows[0][0].has_value() || *count.rows[0][0] != "3")
+    if (!count.ok || count.table.size() != 1 || !count.table[0][0].has_value() || *count.table[0][0] != "3")
     {
         return Fail("query after reconnect failed");
     }

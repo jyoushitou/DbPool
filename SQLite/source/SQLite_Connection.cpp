@@ -200,7 +200,7 @@ namespace Sql::SQLite
                     row.emplace_back(std::string(reinterpret_cast<const char*>(text), static_cast<size_t>(bytes)));
                 }
             }
-            result.rows.push_back(std::move(row));
+            result.table.push_back(std::move(row));
         }
 
         if (rc != SQLITE_DONE)

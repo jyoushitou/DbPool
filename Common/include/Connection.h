@@ -15,16 +15,16 @@
 
 namespace Sql
 {
-    /// @brief 一行结果：列顺序与 QueryResult::columns 一致；NULL 用 std::nullopt 表示
+    /// @brief 结果表中的一行数据；NULL 用 std::nullopt 表示
     using QueryRow = std::vector<std::optional<std::string>>;
 
     /// @brief 通用查询结果（各数据库适配组件的 Query() 统一返回此类型）
     struct QueryResult
     {
-        bool ok = false;                    ///< SQL 是否执行成功（空结果集也算成功）
-        std::string error;                  ///< 失败原因（ok == false 时有值）
-        std::vector<std::string> columns;   ///< 列名
-        std::vector<QueryRow> rows;         ///< 结果行；无结果集的语句 rows 为空
+        bool ok = false;                  ///< SQL 是否执行成功（空结果集也算成功）
+        std::string error;                ///< 失败原因（ok == false 时有值）
+        std::vector<std::string> columns; ///< 列名
+        std::vector<QueryRow> table;      ///< 二维数据表，仅存数据行；无结果集时为空
     };
 
     /// @brief 字段值；std::nullopt 表示 SQL NULL
@@ -40,21 +40,21 @@ namespace Sql
     /// @brief 条件比较运算符
     enum class DbCompareOp
     {
-        Equal,         ///< =
-        NotEqual,      ///< <>
-        Less,          ///< <
-        LessEqual,     ///< <=
-        Greater,       ///< >
-        GreaterEqual,  ///< >=
-        Like           ///< LIKE
+        Equal,        ///< =
+        NotEqual,     ///< <>
+        Less,         ///< <
+        LessEqual,    ///< <=
+        Greater,      ///< >
+        GreaterEqual, ///< >=
+        Like          ///< LIKE
     };
 
     /// @brief Where 条件；多个条件按 AND 组合
     struct DbCondition
     {
-        std::string column;                   ///< 列名
-        DbCompareOp op = DbCompareOp::Equal;  ///< 比较运算符
-        DbValue value;                        ///< 比较值；Equal / NotEqual 下 nullopt 表示 IS NULL / IS NOT NULL
+        std::string column;                  ///< 列名
+        DbCompareOp op = DbCompareOp::Equal; ///< 比较运算符
+        DbValue value;                       ///< 比较值；Equal / NotEqual 下 nullopt 表示 IS NULL / IS NOT NULL
     };
 
     /// @class       Connection
@@ -189,12 +189,12 @@ namespace Sql
         /// @brief 各后端的原始查询实现（由基类 Query() 统一做开关检查）
         virtual QueryResult QueryImpl(const std::string& sql) = 0;
 
-        bool TempConnect;                                      ///< 连接类型：true 临时连接
-        std::time_t LastUsedTime;                               ///< 最后一次使用时间（Utils::Time 时间戳）
-        bool Connecting = false;                                ///< 是否已连接
+        bool TempConnect;         ///< 连接类型：true 临时连接
+        std::time_t LastUsedTime; ///< 最后一次使用时间（Utils::Time 时间戳）
+        bool Connecting = false;  ///< 是否已连接
 
     private:
-        bool ddlEnabled_ = true;                                ///< 是否允许通过 ExecuteDDL 执行 DDL
-        bool rawQueryEnabled_ = true;                           ///< 是否允许直接使用 Query 执行裸 SQL
+        bool ddlEnabled_ = true;      ///< 是否允许通过 ExecuteDDL 执行 DDL
+        bool rawQueryEnabled_ = true; ///< 是否允许直接使用 Query 执行裸 SQL
     };
 } // namespace Sql

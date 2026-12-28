@@ -25,7 +25,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - **通用层**（[Common/include](Common/include)）：`Sql::Connection` 约定
   `Ping / QueryNoReturn / Query`、连接状态（`IsConnected()`）、临时连接标记与最后使用时间，并提供 `Insert / Update / Delete / DeleteWhere`
   通用 DML 接口和 `Create / Alter / Drop / ExecuteDDL` 通用 DDL 接口；`Sql::QueryResult` 提供
-  与数据库无关的 `columns + rows` 结果；`Sql::DbPoolConfig` 保存连接池配置；
+  与数据库无关的查询结果（`columns` 存列名，二维 `table` 只存数据行）；`Sql::DbPoolConfig` 保存连接池配置；
   `Sql::ConnectionConfig` 保存地址、端口、账号、密码、数据库名和建连超时。
   MySQL / PostgreSQL / SQL Server 的 `Config` 继承 `Sql::ConnectionConfig`，只补充各自专属选项；
   SQLite 使用独立的路径配置。
@@ -66,7 +66,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
 - 🔌 **通用单连接接口** — `Connection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
-- 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（列名、行、NULL、错误信息）
+- 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（列名数组 `columns`、只存数据行的二维表 `table`，含 NULL、错误信息）
 - 🧵 **线程池并发执行** — RPC 微服务可配置线程数，业务任务异步并发执行
 - 🔐 **配置中心接入** — 由配置中心（ServiceID=4）下发 MySQL 连接参数，支持热更新配置
 - 🔌 **TCP 长连接** — 基于 Boost.Asio / jyoushitou-commonnet 的独立 TCP RPC 服务
@@ -294,7 +294,7 @@ if (sqlite.Connect(sqliteConfig))
     Sql::QueryResult result = sqlite.Query("SELECT id, name FROM t;");
     if (result.ok)
     {
-        // result.columns[i] 是列名，result.rows[r][i] 是 std::optional<std::string>
+        // result.columns[i] 是列名，result.table[r][i] 是第 r 行数据（std::optional<std::string>）
     }
     sqlite.DisConnect();
 }
@@ -342,7 +342,9 @@ if (sqlServer.Connect(sqlServerConfig))
 ```
 
 `Sql::QueryResult` 与 `Sql::QueryRow` 定义在 `Common/include/Connection.h`：`ok` 表示执行成功，`error` 是失败原因，
-`columns` 是列名，`rows` 是 `std::optional<std::string>` 的二维数组（SQL NULL 对应 `std::nullopt`）。
+`columns` 是列名数组，`table` 是只存数据行的二维数组；单元格类型为 `std::optional<std::string>`
+（SQL NULL 对应 `std::nullopt`）。有结果集但返回 0 行时 `columns` 保留列名、`table` 为空；
+无结果集的语句 `columns` 与 `table` 均为空。
 SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 
 `Sql::Connection` 的 DML 辅助接口统一返回 `Sql::DbResult`：

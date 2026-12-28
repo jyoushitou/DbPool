@@ -467,7 +467,7 @@ namespace Sql::SQLServer
                 }
             }
 
-            result.rows.push_back(std::move(row));
+            result.table.push_back(std::move(row));
         }
 
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);

@@ -250,7 +250,7 @@ std::string recv_select(int type, const Sql::QueryResult& result)
         return "查询失败";
     }
 
-    if (result.rows.empty())
+    if (result.table.empty())
     {
         Utils::Out::Release::outMsg("未查询数据");
         return "查询成功，无数据";
@@ -264,7 +264,7 @@ std::string recv_select(int type, const Sql::QueryResult& result)
     {
     case 1:
     {
-        const Sql::QueryRow& row = result.rows.front();
+        const Sql::QueryRow& row = result.table.front();
         const auto cell = [&row](std::size_t index) -> const std::string*
         { return index < row.size() && row[index].has_value() ? &(*row[index]) : nullptr; };
 

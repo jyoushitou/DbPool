@@ -327,7 +327,7 @@ namespace Sql::MySQL
                     out.emplace_back(std::string(row[i], lengths ? lengths[i] : 0));
                 }
             }
-            result.rows.push_back(std::move(out));
+            result.table.push_back(std::move(out));
         }
 
         mysql_free_result(res);
