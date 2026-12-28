@@ -10,8 +10,9 @@
 #include <string>
 #include <vector>
 
-#include "DbPoolConfig.h"
+#include "Common.h"
 #include "QueryResult.h"
+#include "QueryTable.h"
 
 namespace Sql
 {

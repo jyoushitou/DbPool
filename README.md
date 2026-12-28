@@ -19,8 +19,9 @@
 DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封装**和一个以 `Connection` 为抽象、
 通过连接工厂接入具体后端的**通用连接池 `DbPool`**，只对数据库官方 C API 做薄封装：
 
-- **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `Connection` / `ConnectionConfig` / `QueryResult` / `DbPoolConfig`，不依赖任何
-  数据库客户端；`dbpool-mysql`、`dbpool-sqlite`、`dbpool-postgresql`、`dbpool-sqlserver`
+- **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `Connection`、`ConnectionConfig`、`QueryResult`、
+  `QueryTable`、`DbPoolConfig` 等公共接口与类型，不依赖任何数据库客户端；
+  `dbpool-mysql`、`dbpool-sqlite`、`dbpool-postgresql`、`dbpool-sqlserver`
   各自是独立的 CMake 组件与链接目标，只依赖对应数据库的客户端库。
 - **通用层**（[Common/include](Common/include)）：`Sql::Connection` 约定
   `Ping / QueryNoReturn / Query`、连接状态（`IsConnected()`）、临时连接标记与最后使用时间，并提供 `Insert / Update / Delete / DeleteWhere`
@@ -80,9 +81,11 @@ DbPool/
 ├── CMakeLists.txt                     # 顶层工程
 ├── Common/                            # ★ 通用层
 │   ├── include/
+│   │   ├── Common.h                  # 公共基础类型：状态、字段类型、值、条件、分页
 │   │   ├── Connection.h              # 通用连接基类
 │   │   ├── DbPoolConfig.h            # 连接配置与连接池配置
-│   │   └── QueryResult.h             # 查询结果、表结构、列约束与值/条件类型
+│   │   ├── QueryResult.h             # 查询行、查询数据与通用查询结果
+│   │   └── QueryTable.h              # 表结构、列约束与列默认值
 │   └── source/Connection.cpp         # 公共元数据实现
 ├── MySQL/                             # ★ MySQL 单连接（适配组件）
 │   ├── include/                       # MySQL_Connection.h
@@ -238,7 +241,7 @@ cmake --install build --config Release --prefix D:/sdk/dbpool
 
 | 组件名 | CMake 目标 | 内容 | 额外依赖 |
 | ------ | ---------- | ---- | -------- |
-| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `ConnectionConfig` / `QueryResult` / `DbPoolConfig` | 仅 Utils、Threads |
+| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `ConnectionConfig` / `QueryResult` / `QueryTable` / `DbPoolConfig` | 仅 Utils、Threads |
 | `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 | MySQL 客户端 |
 | `dbpool-sqlite` | `dbpool::sqlite` | SQLite 单连接 | sqlite3 |
 | `dbpool-postgresql` | `dbpool::postgresql` | PostgreSQL 单连接 | libpq |
@@ -343,19 +346,25 @@ if (sqlServer.Connect(sqlServerConfig))
 }
 ```
 
-`Sql::QueryRow`、`Sql::QueryPage`、`Sql::QueryDefaultValue`、`Sql::QueryColumnConstraint`、`Sql::QueryTable`、
-`Sql::QueryData` 与 `Sql::QueryResult` 定义在
-`Common/include/QueryResult.h`；`DbValue`、`DbFieldValue`、`DbCompareOp` 与 `DbCondition` 也在该头文件中。
+公共类型按职责拆分在以下头文件中：
+
+- `Common.h`：`DbResult`、`DbType`、`QueryStatus`、`QueryPage`、`DbValue`、`DbFieldValue`、`DbCompareOp` 与
+  `DbCondition`。
+- `QueryTable.h`：`QueryDefaultValueType`、`QueryDefaultValue`、`QueryColumnConstraint` 与 `QueryTable`。
+- `QueryResult.h`：`QueryRow`、`QueryData` 与 `QueryResult`。
+- `DbPoolConfig.h`：`ConnectionConfig` 与 `DbPoolConfig`。
+- `Connection.h`：通用连接基类 `Connection`。
+
 `QueryResult` 包含 `ok`（是否成功）、`status`（`Sql::QueryStatus` 状态码）、`error`（失败原因）、
 `info`（附加信息，可能为空）和 `data`（`QueryData` 查询数据）。查询接口填充结果时始终保证
 `ok == (status == Sql::QueryStatus::Success)`：执行成功（包括空结果集和无结果集语句）时 `status` 为 `Success`，
 数据库执行失败时为 `Failed`，裸 SQL 开关禁用时为 `Disabled`，未连接时为 `NotConnected`，
-标识符、条件或分页参数校验失败时为 `InvalidParam`。`Sql::QueryStatus` 定义在 `Common/include/QueryResult.h`；
-DML / DDL 接口仍使用定义在 `Common/include/DbPoolConfig.h` 的 `Sql::DbResult`。
+标识符、条件或分页参数校验失败时为 `InvalidParam`。`Sql::QueryStatus` 与 `Sql::DbResult` 均定义在
+`Common/include/Common.h`；DML / DDL 接口仍使用 `Sql::DbResult`。
 `QueryData` 包含 `table`（`QueryTable`）和 `rows`（二维数据行，单元格类型为
 `std::optional<std::string>`，SQL NULL 对应 `std::nullopt`）。`QueryTable` 包含 `name`（表名）、`columns`（列名数组）、
 `formats`（按列顺序保存 `Sql::DbType`
-数据类型枚举的数组；枚举定义在 `Common/include/DbPoolConfig.h`，如 `Int32`、`String`、`DateTime`、`Json` 等）
+数据类型枚举的数组；枚举定义在 `Common/include/Common.h`，如 `Int32`、`String`、`DateTime`、`Json` 等）
 和 `constraints`（与 `columns` 按顺序对应的 `QueryColumnConstraint` 数组）。`QueryColumnConstraint` 包含
 `nullable`、`primaryKey`、`unique`、`autoIncrement`、`unsignedType`、`maxLength`、`decimals` 与
 `QueryDefaultValue defaultValue`（包含 `hasDefault`，以及 `QueryDefaultValueType value`，可保存 NULL、布尔、
