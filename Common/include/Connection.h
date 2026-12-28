@@ -48,6 +48,39 @@ namespace Sql
         /// @return     通用查询结果；失败时 ok 为 false 且 error 有原因
         QueryResult Query(const std::string& sql);
 
+        /// @brief      全表查询
+        /// @param[in]  columns 列名或 SQL 表达式，如 "id,name"
+        /// @param[in]  tables  表名或 JOIN 表达式
+        /// @return     通用查询结果
+        /// @warning    columns 与 tables 会直接拼接到 SQL，外部输入需先自行校验
+        virtual QueryResult Select(const std::string& columns, const std::string& tables);
+
+        /// @brief      带原始条件的查询
+        /// @param[in]  columns 列名或 SQL 表达式
+        /// @param[in]  tables  表名或 JOIN 表达式
+        /// @param[in]  where   条件表达式，如 "id=1"
+        /// @return     通用查询结果
+        /// @warning    where 是 SQL 片段，外部输入需先自行校验
+        virtual QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where);
+
+        /// @brief      带安全条件的查询（条件值由适配组件转义）
+        /// @param[in]  columns    列名，支持 "*"
+        /// @param[in]  tables     表名
+        /// @param[in]  conditions 非空条件列表，多个条件按 AND 组合
+        /// @return     通用查询结果
+        virtual QueryResult SelectWhere(const std::string& columns, const std::string& tables,
+                                        const std::vector<DbCondition>& conditions);
+
+        /// @brief      模糊查询
+        /// @param[in]  columns 列名或 SQL 表达式
+        /// @param[in]  tables  表名
+        /// @param[in]  where   条件列
+        /// @param[in]  value   匹配值 SQL 字面量，如 "'%abc%'"
+        /// @return     通用查询结果
+        /// @warning    where 与 value 不做转义，外部输入请先自行转义
+        virtual QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
+                                       const std::string& value);
+
         /// @brief      获取当前数据库下所有表的结构
         /// @return     表结构数组的只读引用；未连接时为空
         const std::vector<QueryTable>& GetTableStructures() const noexcept;

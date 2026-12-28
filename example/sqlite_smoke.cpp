@@ -229,6 +229,36 @@ int main()
         return Fail("NULL value was not preserved");
     }
 
+    Sql::Connection& baseConnection = conn;
+    Sql::QueryResult selected = baseConnection.Select("id, name", "users");
+    if (!selected.ok || selected.data.table.columns.size() != 2 || selected.data.rows.size() != 3)
+    {
+        return Fail("generic Select() failed");
+    }
+
+    const std::vector<Sql::DbCondition> conditions{{"name", Sql::DbCompareOp::Equal, "bob"}};
+    Sql::QueryResult filtered = baseConnection.SelectWhere("id, name", "users", conditions);
+    if (!filtered.ok || filtered.data.table.columns.size() != 2 || filtered.data.rows.size() != 1 ||
+        filtered.data.rows[0].size() != 2 || !filtered.data.rows[0][1].has_value() ||
+        *filtered.data.rows[0][1] != "bob")
+    {
+        return Fail("generic SelectWhere() with conditions failed");
+    }
+
+    Sql::QueryResult rawFiltered = baseConnection.SelectWhere("id", "users", "id = 1");
+    if (!rawFiltered.ok || rawFiltered.data.rows.size() != 1 || !rawFiltered.data.rows[0][0].has_value() ||
+        *rawFiltered.data.rows[0][0] != "1")
+    {
+        return Fail("generic SelectWhere() with raw condition failed");
+    }
+
+    Sql::QueryResult likeResult = baseConnection.SelectLike("id, name", "users", "name", "'a%'");
+    if (!likeResult.ok || likeResult.data.rows.size() != 1 || !likeResult.data.rows[0][1].has_value() ||
+        *likeResult.data.rows[0][1] != "alice")
+    {
+        return Fail("generic SelectLike() failed");
+    }
+
     Sql::QueryResult empty = conn.Query("SELECT id, name FROM users WHERE id < 0;");
     if (!empty.ok || empty.data.table.columns.size() != 2 || empty.data.table.columns[0] != "id" ||
         empty.data.table.columns[1] != "name" || empty.data.table.formats.size() != 2 ||

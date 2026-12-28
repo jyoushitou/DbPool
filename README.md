@@ -376,6 +376,12 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 加载表结构，断开连接时清空；可通过 `GetTableStructures()` 读取，`RefreshTableStructures()` 手动刷新。
 `ExecuteDDL` 成功后会刷新该数组；直接通过 `QueryNoReturn` 执行 DDL 后需调用 `RefreshTableStructures()` 手动同步。
 
+`Sql::Connection` 还提供通用查询辅助接口 `Select(columns, tables)`、`SelectWhere(columns, tables, where)`、
+`SelectWhere(columns, tables, conditions)` 与 `SelectLike(columns, tables, where, value)`，均返回 `Sql::QueryResult`。
+其中带 `DbCondition` 列表的重载会校验表名和列名，并由适配组件转义条件值；原始 `where`、`value` 以及 `Select` 的
+`columns`、`tables` 会直接拼接到 SQL，外部输入需先自行校验。MySQL 适配组件保留基于原生结果集转换的实现并覆盖这些接口，
+其余后端使用基类通用实现。
+
 `Sql::Connection` 的 DML 辅助接口统一返回 `Sql::DbResult`：
 
 - `Insert(table, fields)`
@@ -397,8 +403,8 @@ DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop
 `QueryNoReturn` 直接执行任意 SQL。
 
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
-禁用时会返回 `ok=false` 且不执行 SQL。该开关只作用于 `Query()`，不影响 `QueryNoReturn`、DML / DDL 辅助接口
-以及各适配组件自有的原生查询接口。
+禁用时会返回 `ok=false` 且不执行 SQL。该开关只作用于 `Query()`，不影响 `QueryNoReturn`、`Select*` 查询辅助接口、
+DML / DDL 辅助接口以及各适配组件自有的原生查询接口。
 
 ### 通用连接池用法
 

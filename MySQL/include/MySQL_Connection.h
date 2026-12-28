@@ -74,15 +74,15 @@ namespace Sql::MySQL
         // === 查询辅助接口（统一返回通用 QueryResult） ===
 
         /// @brief      全表查询
-        QueryResult Select(const std::string& columns, const std::string& tables);
+        QueryResult Select(const std::string& columns, const std::string& tables) override;
         /// @brief      带一个条件的查询
-        QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where);
+        QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where) override;
         /// @brief      带安全条件的查询（条件值由适配组件转义）
         QueryResult SelectWhere(const std::string& columns, const std::string& tables,
-                                const std::vector<DbCondition>& conditions);
+                                const std::vector<DbCondition>& conditions) override;
         /// @brief      模糊查询
         QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
-                               const std::string& value);
+                               const std::string& value) override;
 
         // === 其他 ===
         /// @brief      日志归档（未实现）

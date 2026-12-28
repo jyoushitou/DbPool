@@ -610,6 +610,45 @@ namespace Sql
         return QueryImpl(sql);
     }
 
+    QueryResult Connection::Select(const std::string& columns, const std::string& tables)
+    {
+        return QueryImpl("select " + columns + " from " + tables + ";");
+    }
+
+    QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
+                                        const std::string& where)
+    {
+        return QueryImpl("select " + columns + " from " + tables + " where " + where + ";");
+    }
+
+    QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
+                                        const std::vector<DbCondition>& conditions)
+    {
+        if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
+        {
+            QueryResult result;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string where;
+        const DbResult conditionStatus = BuildConditionsSql(conditions, where);
+        if (conditionStatus != DbResult::Success)
+        {
+            QueryResult result;
+            result.error = "查询条件校验失败";
+            return result;
+        }
+
+        return QueryImpl("select " + columns + " from " + tables + " where " + where + ";");
+    }
+
+    QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
+                                       const std::string& where, const std::string& value)
+    {
+        return QueryImpl("select " + columns + " from " + tables + " where " + where + " like " + value + ";");
+    }
+
     void Connection::SetRawQueryEnabled(bool enabled) noexcept
     {
         rawQueryEnabled_ = enabled;
