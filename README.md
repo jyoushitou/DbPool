@@ -343,7 +343,8 @@ if (sqlServer.Connect(sqlServerConfig))
 }
 ```
 
-`Sql::QueryRow`、`Sql::QueryColumnConstraint`、`Sql::QueryTable`、`Sql::QueryData` 与 `Sql::QueryResult` 定义在
+`Sql::QueryRow`、`Sql::QueryDefaultValue`、`Sql::QueryColumnConstraint`、`Sql::QueryTable`、`Sql::QueryData` 与
+`Sql::QueryResult` 定义在
 `Common/include/QueryResult.h`；`DbValue`、`DbFieldValue`、`DbCompareOp` 与 `DbCondition` 也在该头文件中。
 `QueryResult` 包含 `ok`（是否成功）、`error`（失败原因）、`info`（附加信息，可能为空）
 和 `data`（`QueryData` 查询数据）。`QueryData` 包含 `table`（`QueryTable`）和 `rows`（二维数据行，单元格类型为
@@ -351,8 +352,10 @@ if (sqlServer.Connect(sqlServerConfig))
 `formats`（按列顺序保存 `Sql::DbType`
 数据类型枚举的数组；枚举定义在 `Common/include/DbPoolConfig.h`，如 `Int32`、`String`、`DateTime`、`Json` 等）
 和 `constraints`（与 `columns` 按顺序对应的 `QueryColumnConstraint` 数组）。`QueryColumnConstraint` 包含
-`nullable`、`primaryKey`、`unique`、`autoIncrement`、`unsignedType`、`maxLength`、`decimals`、`hasDefault`
-与 `defaultValue`，供后续连接类做值校验。有结果集但返回 0 行时 `data.table.columns`、`data.table.formats` 与
+`nullable`、`primaryKey`、`unique`、`autoIncrement`、`unsignedType`、`maxLength`、`decimals` 与
+`QueryDefaultValue defaultValue`（包含 `hasDefault`，以及 `QueryDefaultValueType value`，可保存 NULL、布尔、
+有符号/无符号整数、浮点或字符串），供后续连接类做值校验。
+有结果集但返回 0 行时 `data.table.columns`、`data.table.formats` 与
 `data.table.constraints` 保留列元数据、`data.rows` 为空；无结果集的语句 `data.table` 的三个数组与 `data.rows` 均为空。
 `data.table.formats` 由各后端驱动元数据映射生成：SQLite 优先使用声明类型，表达式列使用首行运行时类型；
 PostgreSQL 按内置类型 OID 映射；无法识别的类型统一归为 `DbType::Other`，SQLite 未声明类型且没有数据行的

@@ -7,8 +7,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "DbPoolConfig.h"
@@ -18,18 +20,28 @@ namespace Sql
     /// @brief 结果表中的一行数据；NULL 用 std::nullopt 表示
     using QueryRow = std::vector<std::optional<std::string>>;
 
+    /// @brief 列默认值的通用存储类型：NULL、布尔、有符号/无符号整数、浮点或字符串
+    using QueryDefaultValueType =
+        std::variant<std::nullptr_t, bool, std::int64_t, std::uint64_t, double, std::string>;
+
+    /// @brief 列的默认值
+    struct QueryDefaultValue
+    {
+        bool hasDefault = false;     ///< 是否获取到默认值
+        QueryDefaultValueType value; ///< 默认值
+    };
+
     /// @brief 列级约束信息（用于后续连接类的值校验）
     struct QueryColumnConstraint
     {
-        bool nullable = true;       ///< 是否允许 NULL
-        bool primaryKey = false;    ///< 是否属于主键
-        bool unique = false;        ///< 是否唯一
-        bool autoIncrement = false; ///< 是否自增
-        bool unsignedType = false;  ///< 是否为无符号数值
-        std::size_t maxLength = 0;  ///< 最大长度；0 表示未限制或未知
-        unsigned int decimals = 0;  ///< 小数位数
-        bool hasDefault = false;    ///< 是否获取到默认值
-        std::string defaultValue;   ///< 默认值
+        bool nullable = true;            ///< 是否允许 NULL
+        bool primaryKey = false;         ///< 是否属于主键
+        bool unique = false;             ///< 是否唯一
+        bool autoIncrement = false;      ///< 是否自增
+        bool unsignedType = false;       ///< 是否为无符号数值
+        std::size_t maxLength = 0;       ///< 最大长度；0 表示未限制或未知
+        unsigned int decimals = 0;       ///< 小数位数
+        QueryDefaultValue defaultValue;  ///< 默认值
     };
 
     /// @brief 查询结果中的表结构：列名、各列数据类型与列约束

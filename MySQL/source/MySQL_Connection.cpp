@@ -400,8 +400,8 @@ namespace Sql::MySQL
             constraint.decimals = fieldInfo[i].decimals;
             if (fieldInfo[i].def != nullptr)
             {
-                constraint.hasDefault = true;
-                constraint.defaultValue = fieldInfo[i].def;
+                constraint.defaultValue.hasDefault = true;
+                constraint.defaultValue.value = std::string(fieldInfo[i].def);
             }
             result.data.table.constraints.push_back(std::move(constraint));
         }
