@@ -8,6 +8,7 @@
 #include "MySQL_Connection.h"
 
 #include <cstdio>
+#include <string>
 
 /// @brief       测试内部实现
 namespace
@@ -64,6 +65,13 @@ int main()
         {
             return Fail("Select() on a closed connection should return a failed QueryResult");
         }
+        conn.SetRawQueryEnabled(false);
+        Sql::QueryResult blockedSelect = conn.Select("1", "t");
+        if (blockedSelect.ok || blockedSelect.error.find("已禁用") == std::string::npos)
+        {
+            return Fail("Select() should respect the raw query switch");
+        }
+        conn.SetRawQueryEnabled(true);
     }
 
     // 2) 通用连接池：未 init 时等待队列可用，shutdown 可安全清理

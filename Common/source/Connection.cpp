@@ -597,13 +597,24 @@ namespace Sql
         return Connecting;
     }
 
+    bool Connection::CheckRawQueryEnabled(QueryResult& result, const char* operation) const
+    {
+        if (rawQueryEnabled_)
+        {
+            return true;
+        }
+
+        result = QueryResult{};
+        result.error = std::string(operation != nullptr ? operation : "Query") + " 已禁用：不允许直接执行裸 SQL";
+        Utils::Out::Release::outErr(result.error);
+        return false;
+    }
+
     QueryResult Connection::Query(const std::string& sql)
     {
-        if (!rawQueryEnabled_)
+        QueryResult result;
+        if (!CheckRawQueryEnabled(result, "Query"))
         {
-            QueryResult result;
-            result.error = "Query 已禁用：不允许直接执行裸 SQL";
-            Utils::Out::Release::outErr(result.error);
             return result;
         }
 
@@ -612,12 +623,22 @@ namespace Sql
 
     QueryResult Connection::Select(const std::string& columns, const std::string& tables)
     {
+        QueryResult result;
+        if (!CheckRawQueryEnabled(result, "Select"))
+        {
+            return result;
+        }
         return QueryImpl("select " + columns + " from " + tables + ";");
     }
 
     QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
                                         const std::string& where)
     {
+        QueryResult result;
+        if (!CheckRawQueryEnabled(result, "SelectWhere"))
+        {
+            return result;
+        }
         return QueryImpl("select " + columns + " from " + tables + " where " + where + ";");
     }
 
@@ -646,6 +667,11 @@ namespace Sql
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
                                        const std::string& where, const std::string& value)
     {
+        QueryResult result;
+        if (!CheckRawQueryEnabled(result, "SelectLike"))
+        {
+            return result;
+        }
         return QueryImpl("select " + columns + " from " + tables + " where " + where + " like " + value + ";");
     }
 

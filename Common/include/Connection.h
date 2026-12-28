@@ -53,6 +53,7 @@ namespace Sql
         /// @param[in]  tables  表名或 JOIN 表达式
         /// @return     通用查询结果
         /// @warning    columns 与 tables 会直接拼接到 SQL，外部输入需先自行校验
+        /// @note       受 SetRawQueryEnabled 开关控制
         virtual QueryResult Select(const std::string& columns, const std::string& tables);
 
         /// @brief      带原始条件的查询
@@ -61,6 +62,7 @@ namespace Sql
         /// @param[in]  where   条件表达式，如 "id=1"
         /// @return     通用查询结果
         /// @warning    where 是 SQL 片段，外部输入需先自行校验
+        /// @note       受 SetRawQueryEnabled 开关控制
         virtual QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where);
 
         /// @brief      带安全条件的查询（条件值由适配组件转义）
@@ -68,6 +70,7 @@ namespace Sql
         /// @param[in]  tables     表名
         /// @param[in]  conditions 非空条件列表，多个条件按 AND 组合
         /// @return     通用查询结果
+        /// @note       不受 SetRawQueryEnabled 开关限制
         virtual QueryResult SelectWhere(const std::string& columns, const std::string& tables,
                                         const std::vector<DbCondition>& conditions);
 
@@ -78,6 +81,7 @@ namespace Sql
         /// @param[in]  value   匹配值 SQL 字面量，如 "'%abc%'"
         /// @return     通用查询结果
         /// @warning    where 与 value 不做转义，外部输入请先自行转义
+        /// @note       受 SetRawQueryEnabled 开关控制
         virtual QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
                                        const std::string& value);
 
@@ -181,6 +185,12 @@ namespace Sql
 
         /// @brief 校验并构造 WHERE 条件 SQL（多个条件按 AND 组合）
         DbResult BuildConditionsSql(const std::vector<DbCondition>& conditions, std::string& out) const;
+
+        /// @brief 检查裸 SQL 查询开关；禁用时填充失败结果
+        /// @param[out] result    失败时写入的错误结果
+        /// @param[in]  operation 操作名称，用于错误信息
+        /// @return     true 允许执行；false 已被禁用
+        bool CheckRawQueryEnabled(QueryResult& result, const char* operation) const;
 
         /// @brief 校验一个值是否符合列数据类型与列约束
         /// @param[in]  value      待校验值；nullopt 表示 NULL

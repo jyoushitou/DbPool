@@ -468,6 +468,11 @@ namespace Sql::MySQL
     /// @return     通用查询结果
     QueryResult Connection::Select(const std::string& columns, const std::string& tables)
     {
+        QueryResult result;
+        if (!CheckRawQueryEnabled(result, "Select"))
+        {
+            return result;
+        }
         return ConvertResult(QueryReturn("select " + columns + " from " + tables + ";"));
     }
 
@@ -478,6 +483,11 @@ namespace Sql::MySQL
     /// @return     通用查询结果
     QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables, const std::string& where)
     {
+        QueryResult result;
+        if (!CheckRawQueryEnabled(result, "SelectWhere"))
+        {
+            return result;
+        }
         return ConvertResult(QueryReturn("select " + columns + " from " + tables + " where " + where + ";"));
     }
 
@@ -515,6 +525,11 @@ namespace Sql::MySQL
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
                                        const std::string& where, const std::string& value)
     {
+        QueryResult result;
+        if (!CheckRawQueryEnabled(result, "SelectLike"))
+        {
+            return result;
+        }
         return ConvertResult(
             QueryReturn("select " + columns + " from " + tables + " where " + where + " like " + value + ";"));
     }

@@ -259,6 +259,22 @@ int main()
         return Fail("generic SelectLike() failed");
     }
 
+    conn.SetRawQueryEnabled(false);
+    Sql::QueryResult blockedSelect = baseConnection.Select("id", "users");
+    Sql::QueryResult blockedWhere = baseConnection.SelectWhere("id", "users", "id = 1");
+    Sql::QueryResult blockedLike = baseConnection.SelectLike("id", "users", "name", "'a%'");
+    if (blockedSelect.ok || blockedSelect.error.empty() || blockedWhere.ok || blockedWhere.error.empty() ||
+        blockedLike.ok || blockedLike.error.empty())
+    {
+        return Fail("raw Select helpers should respect the raw query switch");
+    }
+    Sql::QueryResult safeWhileDisabled = baseConnection.SelectWhere("id, name", "users", conditions);
+    if (!safeWhileDisabled.ok || safeWhileDisabled.data.rows.size() != 1)
+    {
+        return Fail("safe SelectWhere() should work while raw query is disabled");
+    }
+    conn.SetRawQueryEnabled(true);
+
     Sql::QueryResult empty = conn.Query("SELECT id, name FROM users WHERE id < 0;");
     if (!empty.ok || empty.data.table.columns.size() != 2 || empty.data.table.columns[0] != "id" ||
         empty.data.table.columns[1] != "name" || empty.data.table.formats.size() != 2 ||
