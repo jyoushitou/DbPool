@@ -79,9 +79,11 @@ int main()
     }
 
     Sql::QueryResult result = conn->Query("SELECT v FROM t;");
-    if (!result.ok || result.columns.size() != 1 || result.columns[0] != "v" || result.formats.size() != 1 ||
-        result.formats[0] != Sql::DbType::String || result.table.size() != 1 || result.table[0].size() != 1 ||
-        !result.table[0][0].has_value() || *result.table[0][0] != "pool")
+    if (!result.ok || result.data.table.columns.size() != 1 || result.data.table.columns[0] != "v" ||
+        result.data.table.formats.size() != 1 || result.data.table.formats[0] != Sql::DbType::String ||
+        result.data.table.constraints.size() != 1 || !result.data.table.constraints[0].nullable ||
+        result.data.rows.size() != 1 || result.data.rows[0].size() != 1 ||
+        !result.data.rows[0][0].has_value() || *result.data.rows[0][0] != "pool")
     {
         return Fail("query through pooled connection returned unexpected result");
     }
@@ -96,8 +98,8 @@ int main()
         return Fail("DML helpers on Connection failed");
     }
     Sql::QueryResult dmlCount = conn->Query("SELECT COUNT(*) FROM dml_t;");
-    if (!dmlCount.ok || dmlCount.table.size() != 1 || !dmlCount.table[0][0].has_value() ||
-        *dmlCount.table[0][0] != "0")
+    if (!dmlCount.ok || dmlCount.data.rows.size() != 1 || !dmlCount.data.rows[0][0].has_value() ||
+        *dmlCount.data.rows[0][0] != "0")
     {
         return Fail("DML helpers did not change dml_t as expected");
     }
@@ -115,7 +117,7 @@ int main()
     bool payloadStored = false;
     if (injectedRows.ok)
     {
-        for (const Sql::QueryRow& row : injectedRows.table)
+        for (const Sql::QueryRow& row : injectedRows.data.rows)
         {
             if (row.size() == 1 && row[0].has_value() && *row[0] == payload)
             {
@@ -134,8 +136,8 @@ int main()
         return Fail("DeleteWhere() failed on safe condition value");
     }
     Sql::QueryResult injectionCount = conn->Query("SELECT COUNT(*) FROM inj_t;");
-    if (!injectionCount.ok || injectionCount.table.size() != 1 || !injectionCount.table[0][0].has_value() ||
-        *injectionCount.table[0][0] != "3")
+    if (!injectionCount.ok || injectionCount.data.rows.size() != 1 ||
+        !injectionCount.data.rows[0][0].has_value() || *injectionCount.data.rows[0][0] != "3")
     {
         return Fail("SQL injection condition changed the wrong rows");
     }
@@ -145,8 +147,8 @@ int main()
         return Fail("DeleteWhere() failed on payload value");
     }
     injectionCount = conn->Query("SELECT COUNT(*) FROM inj_t;");
-    if (!injectionCount.ok || injectionCount.table.size() != 1 || !injectionCount.table[0][0].has_value() ||
-        *injectionCount.table[0][0] != "2")
+    if (!injectionCount.ok || injectionCount.data.rows.size() != 1 ||
+        !injectionCount.data.rows[0][0].has_value() || *injectionCount.data.rows[0][0] != "2")
     {
         return Fail("escaped payload did not delete exactly one row");
     }
@@ -181,8 +183,8 @@ int main()
         return Fail("raw Query re-enable failed");
     }
     Sql::QueryResult afterEnable = conn->Query("SELECT COUNT(*) FROM t;");
-    if (!afterEnable.ok || afterEnable.table.size() != 1 || !afterEnable.table[0][0].has_value() ||
-        *afterEnable.table[0][0] != "1")
+    if (!afterEnable.ok || afterEnable.data.rows.size() != 1 || !afterEnable.data.rows[0][0].has_value() ||
+        *afterEnable.data.rows[0][0] != "1")
     {
         return Fail("Query() did not work after re-enabling");
     }
@@ -241,8 +243,8 @@ int main()
                 return;
             }
             Sql::QueryResult count = leased->Query("SELECT COUNT(*) FROM t;");
-            delivered = count.ok && count.table.size() == 1 && count.table[0][0].has_value() &&
-                        *count.table[0][0] == "1";
+            delivered = count.ok && count.data.rows.size() == 1 && count.data.rows[0][0].has_value() &&
+                        *count.data.rows[0][0] == "1";
             pool.ReConnection(leased);
         });
 

@@ -292,17 +292,19 @@ namespace Sql::PostgreSQL
         }
 
         const int columns = PQnfields(native);
-        result.columns.reserve(static_cast<size_t>(columns));
-        result.formats.reserve(static_cast<size_t>(columns));
+        result.data.table.columns.reserve(static_cast<size_t>(columns));
+        result.data.table.formats.reserve(static_cast<size_t>(columns));
+        result.data.table.constraints.reserve(static_cast<size_t>(columns));
         for (int i = 0; i < columns; ++i)
         {
             const char* name = PQfname(native, i);
-            result.columns.emplace_back(name != nullptr ? name : "");
-            result.formats.emplace_back(PostgreSQLTypeName(PQftype(native, i)));
+            result.data.table.columns.emplace_back(name != nullptr ? name : "");
+            result.data.table.formats.emplace_back(PostgreSQLTypeName(PQftype(native, i)));
+            result.data.table.constraints.emplace_back();
         }
 
         const int rows = PQntuples(native);
-        result.table.reserve(static_cast<size_t>(rows));
+        result.data.rows.reserve(static_cast<size_t>(rows));
         for (int row = 0; row < rows; ++row)
         {
             QueryRow values;
@@ -319,7 +321,7 @@ namespace Sql::PostgreSQL
                         std::string(PQgetvalue(native, row, column), static_cast<size_t>(PQgetlength(native, row, column))));
                 }
             }
-            result.table.push_back(std::move(values));
+            result.data.rows.push_back(std::move(values));
         }
 
         const char* commandStatus = PQcmdStatus(native);

@@ -76,7 +76,7 @@ namespace
             return;
         }
 
-        for (const Sql::QueryRow& row : result.table)
+        for (const Sql::QueryRow& row : result.data.rows)
         {
             for (std::size_t i = 0; i < row.size(); ++i)
             {
@@ -84,7 +84,7 @@ namespace
                             (i + 1 < row.size()) ? " | " : "\n");
             }
         }
-        std::printf("（共 %zu 行）\n", result.table.size());
+        std::printf("（共 %zu 行）\n", result.data.rows.size());
         if (!result.info.empty())
         {
             std::printf("附加信息：%s\n", result.info.c_str());

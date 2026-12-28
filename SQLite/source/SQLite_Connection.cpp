@@ -291,14 +291,36 @@ namespace Sql::SQLite
         }
 
         const int columns = sqlite3_column_count(stmt);
-        result.columns.reserve(static_cast<size_t>(columns));
-        result.formats.reserve(static_cast<size_t>(columns));
+        result.data.table.columns.reserve(static_cast<size_t>(columns));
+        result.data.table.formats.reserve(static_cast<size_t>(columns));
+        result.data.table.constraints.reserve(static_cast<size_t>(columns));
         for (int i = 0; i < columns; ++i)
         {
             const char* name = sqlite3_column_name(stmt, i);
-            result.columns.emplace_back(name != nullptr ? name : "");
+            result.data.table.columns.emplace_back(name != nullptr ? name : "");
             const char* declaredType = sqlite3_column_decltype(stmt, i);
-            result.formats.emplace_back(SQLiteDeclaredType(declaredType));
+            result.data.table.formats.emplace_back(SQLiteDeclaredType(declaredType));
+
+            QueryColumnConstraint constraint;
+            const char* databaseName = sqlite3_column_database_name(stmt, i);
+            const char* tableName = sqlite3_column_table_name(stmt, i);
+            const char* originName = sqlite3_column_origin_name(stmt, i);
+            if (tableName != nullptr && originName != nullptr)
+            {
+                const char* columnType = nullptr;
+                const char* collation = nullptr;
+                int notNull = 0;
+                int primaryKey = 0;
+                int autoIncrement = 0;
+                if (sqlite3_table_column_metadata(db, databaseName, tableName, originName, &columnType, &collation,
+                                                  &notNull, &primaryKey, &autoIncrement) == SQLITE_OK)
+                {
+                    constraint.nullable = notNull == 0;
+                    constraint.primaryKey = primaryKey != 0;
+                    constraint.autoIncrement = autoIncrement != 0;
+                }
+            }
+            result.data.table.constraints.push_back(std::move(constraint));
         }
 
         bool firstRow = true;
@@ -308,9 +330,10 @@ namespace Sql::SQLite
             {
                 for (int i = 0; i < columns; ++i)
                 {
-                    if (result.formats[static_cast<size_t>(i)] == DbType::Unknown)
+                    if (result.data.table.formats[static_cast<size_t>(i)] == DbType::Unknown)
                     {
-                        result.formats[static_cast<size_t>(i)] = SQLiteValueType(sqlite3_column_type(stmt, i));
+                        result.data.table.formats[static_cast<size_t>(i)] =
+                            SQLiteValueType(sqlite3_column_type(stmt, i));
                     }
                 }
                 firstRow = false;
@@ -337,7 +360,7 @@ namespace Sql::SQLite
                     row.emplace_back(std::string(reinterpret_cast<const char*>(text), static_cast<size_t>(bytes)));
                 }
             }
-            result.table.push_back(std::move(row));
+            result.data.rows.push_back(std::move(row));
         }
 
         if (rc != SQLITE_DONE)

@@ -70,9 +70,10 @@ int main()
     }
 
     Sql::QueryResult one = liveConn.Query("SELECT 1 AS one;");
-    if (!one.ok || one.columns.size() != 1 || one.columns[0] != "one" || one.formats.size() != 1 ||
-        one.formats[0] != Sql::DbType::Int32 || one.table.size() != 1 || one.table[0].size() != 1 ||
-        !one.table[0][0].has_value() || *one.table[0][0] != "1")
+    if (!one.ok || one.data.table.columns.size() != 1 || one.data.table.columns[0] != "one" ||
+        one.data.table.formats.size() != 1 || one.data.table.formats[0] != Sql::DbType::Int32 ||
+        one.data.table.constraints.size() != 1 || one.data.rows.size() != 1 || one.data.rows[0].size() != 1 ||
+        !one.data.rows[0][0].has_value() || *one.data.rows[0][0] != "1")
     {
         return Fail("live SELECT 1 failed");
     }
@@ -87,16 +88,18 @@ int main()
 
     Sql::QueryResult rows =
         liveConn.Query("SELECT id, name, CAST(NULL AS INT) AS score FROM #dbpool_sqlserver_smoke ORDER BY id;");
-    if (!rows.ok || rows.columns.size() != 3 || rows.formats.size() != 3 || rows.formats[0] != Sql::DbType::Int32 ||
-        rows.table.size() != 2)
+    if (!rows.ok || rows.data.table.columns.size() != 3 || rows.data.table.formats.size() != 3 ||
+        rows.data.table.formats[0] != Sql::DbType::Int32 || rows.data.table.constraints.size() != 3 ||
+        rows.data.rows.size() != 2)
     {
         return Fail("live result set shape unexpected");
     }
-    if (!rows.table[0][1].has_value() || *rows.table[0][1] != "alice" || rows.table[0][2].has_value())
+    if (!rows.data.rows[0][1].has_value() || *rows.data.rows[0][1] != "alice" ||
+        rows.data.rows[0][2].has_value())
     {
         return Fail("live first row unexpected");
     }
-    if (!rows.table[1][1].has_value() || *rows.table[1][1] != "bob")
+    if (!rows.data.rows[1][1].has_value() || *rows.data.rows[1][1] != "bob")
     {
         return Fail("live second row unexpected");
     }

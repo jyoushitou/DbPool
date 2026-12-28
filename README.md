@@ -25,7 +25,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - **通用层**（[Common/include](Common/include)）：`Sql::Connection` 约定
   `Ping / QueryNoReturn / Query`、连接状态（`IsConnected()`）、临时连接标记与最后使用时间，并提供 `Insert / Update / Delete / DeleteWhere`
   通用 DML 接口和 `Create / Alter / Drop / ExecuteDDL` 通用 DDL 接口；`Sql::QueryResult` 提供
-  与数据库无关的查询结果（`columns` 存列名，`formats` 存各列数据类型枚举，二维 `table` 只存数据行）；`Sql::DbPoolConfig` 保存连接池配置；
+  与数据库无关的查询结果（`data` 是 `Sql::QueryData`，包含 `table` 表结构与列约束以及 `rows` 数据行）；`Sql::DbPoolConfig` 保存连接池配置；
   `Sql::ConnectionConfig` 保存地址、端口、账号、密码、数据库名和建连超时。
   MySQL / PostgreSQL / SQL Server 的 `Config` 继承 `Sql::ConnectionConfig`，只补充各自专属选项；
   SQLite 使用独立的路径配置。
@@ -66,7 +66,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
 - 🔌 **通用单连接接口** — `Connection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
-- 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（列名数组 `columns`、数据类型枚举数组 `formats`、只存数据行的二维表 `table`，含 NULL、错误与附加信息）
+- 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（`data` 为 `Sql::QueryData`，包含 `table` 表结构与列约束和 `rows` 二维数据行，另含 NULL、错误与附加信息）
 - 🧵 **线程池并发执行** — RPC 微服务可配置线程数，业务任务异步并发执行
 - 🔐 **配置中心接入** — 由配置中心（ServiceID=4）下发 MySQL 连接参数，支持热更新配置
 - 🔌 **TCP 长连接** — 基于 Boost.Asio / jyoushitou-commonnet 的独立 TCP RPC 服务
@@ -80,8 +80,9 @@ DbPool/
 ├── CMakeLists.txt                     # 顶层工程
 ├── Common/                            # ★ 通用层
 │   ├── include/
-│   │   ├── Connection.h              # 连接基类、QueryRow 与 QueryResult
-│   │   └── DbPoolConfig.h            # 连接配置与连接池配置
+│   │   ├── Connection.h              # 通用连接基类
+│   │   ├── DbPoolConfig.h            # 连接配置与连接池配置
+│   │   └── QueryResult.h             # 查询结果、表结构、列约束与值/条件类型
 │   └── source/Connection.cpp         # 公共元数据实现
 ├── MySQL/                             # ★ MySQL 单连接（适配组件）
 │   ├── include/                       # MySQL_Connection.h
@@ -294,7 +295,8 @@ if (sqlite.Connect(sqliteConfig))
     Sql::QueryResult result = sqlite.Query("SELECT id, name FROM t;");
     if (result.ok)
     {
-        // result.columns[i] 是列名，result.formats[i] 是数据类型枚举，result.table[r][i] 是第 r 行数据
+        // result.data.table.columns[i] 是列名，result.data.table.formats[i] 是数据类型枚举，
+        // result.data.table.constraints[i] 是列约束，result.data.rows[r][i] 是第 r 行数据
     }
     sqlite.DisConnect();
 }
@@ -341,14 +343,22 @@ if (sqlServer.Connect(sqlServerConfig))
 }
 ```
 
-`Sql::QueryResult` 与 `Sql::QueryRow` 定义在 `Common/include/Connection.h`：`ok` 表示执行成功，`error` 是失败原因，
-`columns` 是列名数组，`formats` 是按列顺序保存 `Sql::DbType` 数据类型枚举的数组（枚举定义在
-`Common/include/DbPoolConfig.h`，如 `Int32`、`String`、`DateTime`、`Json` 等），`table` 是只存数据行的二维数组；
-数据单元格类型为 `std::optional<std::string>`（SQL NULL 对应 `std::nullopt`）。有结果集但返回 0 行时
-`columns` 与 `formats` 保留列元数据、`table` 为空；无结果集的语句 `columns`、`formats` 与 `table` 均为空。
-`formats` 由各后端驱动元数据映射生成：SQLite 优先使用声明类型，表达式列使用首行运行时类型；
+`Sql::QueryRow`、`Sql::QueryColumnConstraint`、`Sql::QueryTable`、`Sql::QueryData` 与 `Sql::QueryResult` 定义在
+`Common/include/QueryResult.h`；`DbValue`、`DbFieldValue`、`DbCompareOp` 与 `DbCondition` 也在该头文件中。
+`QueryResult` 包含 `ok`（是否成功）、`error`（失败原因）、`info`（附加信息，可能为空）
+和 `data`（`QueryData` 查询数据）。`QueryData` 包含 `table`（`QueryTable`）和 `rows`（二维数据行，单元格类型为
+`std::optional<std::string>`，SQL NULL 对应 `std::nullopt`）。`QueryTable` 包含 `columns`（列名数组）、
+`formats`（按列顺序保存 `Sql::DbType`
+数据类型枚举的数组；枚举定义在 `Common/include/DbPoolConfig.h`，如 `Int32`、`String`、`DateTime`、`Json` 等）
+和 `constraints`（与 `columns` 按顺序对应的 `QueryColumnConstraint` 数组）。`QueryColumnConstraint` 包含
+`nullable`、`primaryKey`、`unique`、`autoIncrement`、`unsignedType`、`maxLength`、`decimals`、`hasDefault`
+与 `defaultValue`，供后续连接类做值校验。有结果集但返回 0 行时 `data.table.columns`、`data.table.formats` 与
+`data.table.constraints` 保留列元数据、`data.rows` 为空；无结果集的语句 `data.table` 的三个数组与 `data.rows` 均为空。
+`data.table.formats` 由各后端驱动元数据映射生成：SQLite 优先使用声明类型，表达式列使用首行运行时类型；
 PostgreSQL 按内置类型 OID 映射；无法识别的类型统一归为 `DbType::Other`，SQLite 未声明类型且没有数据行的
-表达式列保持 `DbType::Unknown`。
+表达式列保持 `DbType::Unknown`。`data.table.constraints` 也尽可能由驱动元数据填充：MySQL 使用字段 flags、
+length、decimals 与 default，SQLite 使用 `sqlite3_table_column_metadata` 的非空、主键与自增信息，
+SQL Server 使用 `SQLDescribeCol` 的可空、长度与小数位；未获取到的约束保持默认值。
 `info` 保存语句的附加信息，可能为空：MySQL 适配组件填入
 `mysql_info()` 返回的内容，PostgreSQL 适配组件填入 `PQcmdStatus()` 返回的命令状态；其余情况保持为空字符串。
 SQLite 的 `:memory:` 数据库只存在于当前连接实例中。

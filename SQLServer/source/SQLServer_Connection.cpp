@@ -430,8 +430,9 @@ namespace Sql::SQLServer
             return result;
         }
 
-        result.columns.reserve(static_cast<size_t>(columnCount));
-        result.formats.reserve(static_cast<size_t>(columnCount));
+        result.data.table.columns.reserve(static_cast<size_t>(columnCount));
+        result.data.table.formats.reserve(static_cast<size_t>(columnCount));
+        result.data.table.constraints.reserve(static_cast<size_t>(columnCount));
         for (SQLSMALLINT i = 1; i <= columnCount; ++i)
         {
             SQLCHAR name[512] = {};
@@ -451,8 +452,14 @@ namespace Sql::SQLServer
                 return result;
             }
 
-            result.columns.emplace_back(reinterpret_cast<const char*>(name));
-            result.formats.emplace_back(SqlServerTypeName(dataType));
+            result.data.table.columns.emplace_back(reinterpret_cast<const char*>(name));
+            result.data.table.formats.emplace_back(SqlServerTypeName(dataType));
+
+            QueryColumnConstraint constraint;
+            constraint.nullable = nullable != SQL_NO_NULLS;
+            constraint.maxLength = static_cast<std::size_t>(columnSize);
+            constraint.decimals = static_cast<unsigned int>(decimalDigits);
+            result.data.table.constraints.push_back(std::move(constraint));
         }
 
         while (true)
@@ -521,7 +528,7 @@ namespace Sql::SQLServer
                 }
             }
 
-            result.table.push_back(std::move(row));
+            result.data.rows.push_back(std::move(row));
         }
 
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);

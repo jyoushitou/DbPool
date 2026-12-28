@@ -1,5 +1,5 @@
 /// @file        Common/include/Connection.h
-/// @brief       通用数据库连接基类与通用查询结果
+/// @brief       通用数据库连接基类
 /// @author      jyoushitou
 /// @date        2026-12-27
 /// @copyright   Copyright (c) 2026
@@ -7,58 +7,14 @@
 #pragma once
 
 #include <ctime>
-#include <optional>
 #include <string>
 #include <vector>
 
 #include "DbPoolConfig.h"
+#include "QueryResult.h"
 
 namespace Sql
 {
-    /// @brief 结果表中的一行数据；NULL 用 std::nullopt 表示
-    using QueryRow = std::vector<std::optional<std::string>>;
-
-    /// @brief 通用查询结果（各数据库适配组件的 Query() 统一返回此类型）
-    struct QueryResult
-    {
-        bool ok = false;                  ///< SQL 是否执行成功（空结果集也算成功）
-        std::string error;                ///< 失败原因（ok == false 时有值）
-        std::string info;                 ///< 附加信息（数据库返回的提示、命令状态或详细信息；可能为空）
-        std::vector<std::string> columns; ///< 列名
-        std::vector<DbType> formats;      ///< 各列的数据类型，顺序与 columns 一致
-        std::vector<QueryRow> table;      ///< 二维数据表，仅存数据行；无结果集时为空
-    };
-
-    /// @brief 字段值；std::nullopt 表示 SQL NULL
-    using DbValue = std::optional<std::string>;
-
-    /// @brief 列名与列值
-    struct DbFieldValue
-    {
-        std::string column; ///< 列名
-        DbValue value;      ///< 列值；std::nullopt 表示 NULL
-    };
-
-    /// @brief 条件比较运算符
-    enum class DbCompareOp
-    {
-        Equal,        ///< =
-        NotEqual,     ///< <>
-        Less,         ///< <
-        LessEqual,    ///< <=
-        Greater,      ///< >
-        GreaterEqual, ///< >=
-        Like          ///< LIKE
-    };
-
-    /// @brief Where 条件；多个条件按 AND 组合
-    struct DbCondition
-    {
-        std::string column;                  ///< 列名
-        DbCompareOp op = DbCompareOp::Equal; ///< 比较运算符
-        DbValue value;                       ///< 比较值；Equal / NotEqual 下 nullopt 表示 IS NULL / IS NOT NULL
-    };
-
     /// @class       Connection
     /// @brief       通用单连接基类（单连接对象的基类）
     /// @details     保存连接池需要的公共元数据（临时连接标记、最后使用时间），并约定

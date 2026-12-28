@@ -378,12 +378,29 @@ namespace Sql::MySQL
 
         const unsigned int fields = mysql_num_fields(res);
         MYSQL_FIELD* fieldInfo = mysql_fetch_fields(res);
-        result.columns.reserve(fields);
-        result.formats.reserve(fields);
+        result.data.table.columns.reserve(fields);
+        result.data.table.formats.reserve(fields);
+        result.data.table.constraints.reserve(fields);
         for (unsigned int i = 0; i < fields; ++i)
         {
-            result.columns.emplace_back(fieldInfo[i].name ? fieldInfo[i].name : "");
-            result.formats.emplace_back(MySqlTypeName(fieldInfo[i].type));
+            result.data.table.columns.emplace_back(fieldInfo[i].name ? fieldInfo[i].name : "");
+            result.data.table.formats.emplace_back(MySqlTypeName(fieldInfo[i].type));
+
+            QueryColumnConstraint constraint;
+            const unsigned int flags = fieldInfo[i].flags;
+            constraint.nullable = (flags & NOT_NULL_FLAG) == 0;
+            constraint.primaryKey = (flags & PRI_KEY_FLAG) != 0;
+            constraint.unique = (flags & UNIQUE_KEY_FLAG) != 0;
+            constraint.autoIncrement = (flags & AUTO_INCREMENT_FLAG) != 0;
+            constraint.unsignedType = (flags & UNSIGNED_FLAG) != 0;
+            constraint.maxLength = static_cast<std::size_t>(fieldInfo[i].length);
+            constraint.decimals = fieldInfo[i].decimals;
+            if (fieldInfo[i].def != nullptr)
+            {
+                constraint.hasDefault = true;
+                constraint.defaultValue = fieldInfo[i].def;
+            }
+            result.data.table.constraints.push_back(std::move(constraint));
         }
 
         MYSQL_ROW row = nullptr;
@@ -403,7 +420,7 @@ namespace Sql::MySQL
                     out.emplace_back(std::string(row[i], lengths ? lengths[i] : 0));
                 }
             }
-            result.table.push_back(std::move(out));
+            result.data.rows.push_back(std::move(out));
         }
 
         const char* info = mysql_info(conn);
