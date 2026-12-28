@@ -234,8 +234,8 @@ namespace Sql::MySQL
 
         Utils::Out::Release::outMsg("开始进行操作");
 
-        // sql传入数据库
-        if (mysql_query(conn, sql.c_str()) != 0)
+        // sql传入数据库（长度已知，直接使用 mysql_real_query，避免 strlen 扫描）
+        if (mysql_real_query(conn, sql.data(), static_cast<unsigned long>(sql.size())) != 0)
         {
             Utils::Out::Release::outErr(mysql_error(conn));
             return false;
@@ -249,50 +249,64 @@ namespace Sql::MySQL
         return true;
     }
 
-    /// @brief      执行有返回结果的语句
-    /// @param[in]  sql 完整 SQL
-    /// @return     结果集；未连接、执行失败或无结果时返回 nullptr
-    /// @warning    结果集需调用方 mysql_free_result() 释放
-    MYSQL_RES* Connection::QueryReturn(const std::string sql)
+    /// @brief      使用 MySQL 原生接口执行查询
+    /// @param[in]  sql               完整 SQL
+    /// @param[in]  allowNoResultSet  true 时无结果集视为成功，false 时视为失败
+    /// @return     通用查询结果
+    QueryResult Connection::ExecuteQuery(const std::string& sql, bool allowNoResultSet)
     {
-        Utils::Out::Release::outMsg("校验是否有连接");
+        QueryResult result;
 
-        // 判断是否连接
         if (!Connecting || !conn)
         {
+            result.status = QueryStatus::NotConnected;
+            result.error = "MySQL数据库未连接";
             Utils::Out::Release::outErr("MySQL数据库未连接");
-            return nullptr;
+            return result;
         }
 
-        // sql传入数据库
-        if (mysql_query(conn, sql.c_str()) != 0)
+        // 长度已知，直接使用 mysql_real_query，避免 mysql_query 内部的 strlen 扫描
+        if (mysql_real_query(conn, sql.data(), static_cast<unsigned long>(sql.size())) != 0)
         {
-            Utils::Out::Release::outErr(mysql_error(conn));
-            return nullptr;
+            result.status = QueryStatus::Failed;
+            result.error = mysql_error(conn);
+            Utils::Out::Release::outErr(result.error);
+            return result;
         }
 
-        // 获取返回的结果指针
         MYSQL_RES* res = mysql_store_result(conn);
-
-        // 判断是否有
         if (!res)
         {
-            // res无但是filed有
             if (mysql_field_count(conn) > 0)
             {
-                Utils::Out::Release::outErr(mysql_error(conn));
-                return nullptr;
+                result.status = QueryStatus::Failed;
+                result.error = mysql_error(conn);
+                Utils::Out::Release::outErr(result.error);
+                return result;
             }
 
-            Utils::Out::Release::outErr("数据库无结果");
+            if (!allowNoResultSet)
+            {
+                result.status = QueryStatus::Failed;
+                result.error = "MySQL 查询未返回结果集";
+                Utils::Out::Release::outErr(result.error);
+                return result;
+            }
 
-            return nullptr;
+            SetUpdateLastTime();
+            const char* info = mysql_info(conn);
+            if (info != nullptr)
+            {
+                result.info = info;
+            }
+            result.ok = true;
+            result.status = QueryStatus::Success;
+            return result;
         }
 
-        // 更新最后编辑时间
+        result = ConvertResult(res);
         SetUpdateLastTime();
-
-        return res;
+        return result;
     }
 
     /// @brief      执行 SQL 并转换为通用结果集
@@ -318,50 +332,7 @@ namespace Sql::MySQL
 
     QueryResult Connection::QueryImpl(const std::string& sql)
     {
-        QueryResult result;
-
-        if (!Connecting || !conn)
-        {
-            result.status = QueryStatus::NotConnected;
-            result.error = "MySQL数据库未连接";
-            Utils::Out::Release::outErr(result.error);
-            return result;
-        }
-
-        if (mysql_query(conn, sql.c_str()) != 0)
-        {
-            result.status = QueryStatus::Failed;
-            result.error = mysql_error(conn);
-            Utils::Out::Release::outErr(result.error);
-            return result;
-        }
-
-        MYSQL_RES* res = mysql_store_result(conn);
-        if (!res)
-        {
-            if (mysql_field_count(conn) > 0)
-            {
-                result.status = QueryStatus::Failed;
-                result.error = mysql_error(conn);
-                Utils::Out::Release::outErr(result.error);
-                return result;
-            }
-
-            // 没有结果集的语句（INSERT/UPDATE/DDL 等）也算执行成功
-            SetUpdateLastTime();
-            const char* info = mysql_info(conn);
-            if (info != nullptr)
-            {
-                result.info = info;
-            }
-            result.ok = true;
-            result.status = QueryStatus::Success;
-            return result;
-        }
-
-        result = ConvertResult(res);
-        SetUpdateLastTime();
-        return result;
+        return ExecuteQuery(sql, true);
     }
 
     /// @brief      将 MySQL 原生结果集转换为通用 QueryResult（并释放结果集）
@@ -411,6 +382,8 @@ namespace Sql::MySQL
             }
             result.data.table.constraints.push_back(std::move(constraint));
         }
+
+        result.data.rows.reserve(static_cast<std::size_t>(mysql_num_rows(res)));
 
         MYSQL_ROW row = nullptr;
         while ((row = mysql_fetch_row(res)) != nullptr)
@@ -485,7 +458,92 @@ namespace Sql::MySQL
         {
             return result;
         }
-        return ConvertResult(QueryReturn("select " + columns + " from " + tables + pagination + ";"));
+        return ExecuteQuery("select " + columns + " from " + tables + pagination + ";", false);
+    }
+
+    /// @brief      安全全表查询（列名列表与单个表名）
+    /// @param[in]  columns 列名列表，仅允许单个 "*" 表示全部列
+    /// @param[in]  table   单个表名
+    /// @param[in]  page    分页参数
+    /// @return     通用查询结果
+    QueryResult Connection::Select(const std::vector<std::string>& columns, const std::string& table,
+                                   const QueryPage& page)
+    {
+        QueryResult result;
+        if (columns.empty())
+        {
+            result.status = QueryStatus::InvalidParam;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string columnList;
+        if (columns.size() == 1 && columns[0] == "*")
+        {
+            columnList = "*";
+        }
+        else
+        {
+            std::size_t totalLength = 0;
+            for (const std::string& column : columns)
+            {
+                if (!ValidateIdentifier(column))
+                {
+                    result.status = QueryStatus::InvalidParam;
+                    result.error = "查询参数校验失败";
+                    return result;
+                }
+                totalLength += column.size() + 2;
+            }
+
+            columnList.reserve(totalLength);
+            for (std::size_t i = 0; i < columns.size(); ++i)
+            {
+                if (i != 0)
+                {
+                    columnList += ", ";
+                }
+                columnList += columns[i];
+            }
+        }
+
+        if (!ValidateIdentifier(table))
+        {
+            result.status = QueryStatus::InvalidParam;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return ExecuteQuery("select " + columnList + " from " + table + pagination + ";", false);
+    }
+
+    /// @brief      安全全表查询（逗号分隔列名与单个表名）
+    /// @param[in]  columns 列名，如 "id,name"；支持 "*"
+    /// @param[in]  table   单个表名
+    /// @param[in]  page    分页参数
+    /// @return     通用查询结果
+    QueryResult Connection::SelectSafe(const std::string& columns, const std::string& table,
+                                       const QueryPage& page)
+    {
+        QueryResult result;
+        if (!ValidateIdentifierList(columns, true) || !ValidateIdentifier(table))
+        {
+            result.status = QueryStatus::InvalidParam;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return ExecuteQuery("select " + columns + " from " + table + pagination + ";", false);
     }
 
     /// @brief      带一个条件的查询
@@ -506,7 +564,8 @@ namespace Sql::MySQL
         {
             return result;
         }
-        return ConvertResult(QueryReturn("select " + columns + " from " + tables + " where " + where + pagination + ";"));
+        return ExecuteQuery(
+            "select " + columns + " from " + tables + " where " + where + pagination + ";", false);
     }
 
     /// @brief      带安全条件的查询（条件值由适配组件转义）
@@ -536,8 +595,8 @@ namespace Sql::MySQL
         {
             return result;
         }
-        return ConvertResult(
-            QueryReturn("select " + columns + " from " + tables + " where " + where + pagination + ";"));
+        return ExecuteQuery(
+            "select " + columns + " from " + tables + " where " + where + pagination + ";", false);
     }
 
     /// @brief      模糊查询
@@ -560,9 +619,9 @@ namespace Sql::MySQL
         {
             return result;
         }
-        return ConvertResult(
-            QueryReturn("select " + columns + " from " + tables + " where " + where + " like " + value +
-                        pagination + ";"));
+        return ExecuteQuery(
+            "select " + columns + " from " + tables + " where " + where + " like " + value + pagination + ";",
+            false);
     }
 
     /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
@@ -598,8 +657,8 @@ namespace Sql::MySQL
         {
             return result;
         }
-        return ConvertResult(
-            QueryReturn("select " + columns + " from " + tables + " where " + where + pagination + ";"));
+        return ExecuteQuery(
+            "select " + columns + " from " + tables + " where " + where + pagination + ";", false);
     }
 
     /// @brief 查询当前数据库中的所有表名

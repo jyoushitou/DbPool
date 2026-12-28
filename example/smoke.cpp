@@ -78,12 +78,25 @@ int main()
         {
             return Fail("Select() should respect the raw query switch");
         }
+        Sql::QueryResult safeWhileRawDisabled = conn.SelectSafe("id", "t");
+        if (safeWhileRawDisabled.ok || safeWhileRawDisabled.status != Sql::QueryStatus::NotConnected ||
+            safeWhileRawDisabled.error.empty())
+        {
+            return Fail("SelectSafe() should still use the native path while raw query is disabled");
+        }
         conn.SetRawQueryEnabled(true);
         Sql::QueryResult invalidSafeSelect = conn.SelectSafe("1", "t");
         if (invalidSafeSelect.ok || invalidSafeSelect.status != Sql::QueryStatus::InvalidParam ||
             invalidSafeSelect.error.empty())
         {
             return Fail("SelectSafe() should reject an invalid identifier with InvalidParam");
+        }
+        Sql::QueryResult invalidVectorSelect =
+            conn.Select(std::vector<std::string>{"id; DROP TABLE t"}, "t");
+        if (invalidVectorSelect.ok || invalidVectorSelect.status != Sql::QueryStatus::InvalidParam ||
+            invalidVectorSelect.error.empty())
+        {
+            return Fail("Select(vector) should reject an invalid identifier with InvalidParam");
         }
         Sql::QueryResult vectorSelect = conn.Select(std::vector<std::string>{"id"}, "t");
         if (vectorSelect.ok || vectorSelect.status != Sql::QueryStatus::NotConnected || vectorSelect.error.empty())
@@ -95,6 +108,20 @@ int main()
         {
             return Fail("SelectSafe() on a closed connection should return a failed QueryResult");
         }
+        conn.SetForcePaginationEnabled(true);
+        Sql::QueryResult missingPageRaw = conn.Select("id", "t");
+        Sql::QueryResult missingPageVector = conn.Select(std::vector<std::string>{"id"}, "t");
+        Sql::QueryResult missingPageSafe = conn.SelectSafe("id", "t");
+        if (missingPageRaw.status != Sql::QueryStatus::InvalidParam ||
+            missingPageRaw.error.find("分页") == std::string::npos ||
+            missingPageVector.status != Sql::QueryStatus::InvalidParam ||
+            missingPageVector.error.find("分页") == std::string::npos ||
+            missingPageSafe.status != Sql::QueryStatus::InvalidParam ||
+            missingPageSafe.error.find("分页") == std::string::npos)
+        {
+            return Fail("MySQL query helpers should enforce forced pagination");
+        }
+        conn.SetForcePaginationEnabled(false);
     }
 
     // 2) 通用连接池：未 init 时等待队列可用，shutdown 可安全清理

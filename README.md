@@ -395,8 +395,8 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 `SelectLike(columns, tables, where, value)` 与 `SelectLike(columns, tables, condition)`，均返回 `Sql::QueryResult`。
 `Select(columns, table)` 接收列名 vector，`SelectSafe` 接收逗号分隔的简单列名，两者都只允许单个简单表名并逐项校验；
 带 `DbCondition` 的重载会校验表名、列名和条件运算符，并由适配组件转义条件值；原始 `where`、`value` 以及原始
-`Select` 的 `columns`、`tables` 会直接拼接到 SQL，外部输入需先自行校验。MySQL 适配组件保留基于原生结果集转换的实现
-并覆盖对应接口，其余重载使用基类通用实现。
+`Select` 的 `columns`、`tables` 会直接拼接到 SQL，外部输入需先自行校验。MySQL 适配组件覆盖全部查询辅助接口，
+统一使用 `mysql_real_query` 原生执行路径并按结果行数预留转换容量；其余适配组件使用基类通用实现。
 
 所有 `Select*` 查询辅助接口都支持可选的 `QueryPage{page, pageSize}` 分页参数，默认 `page=1`、`pageSize=0` 表示不分页；
 `pageSize>0` 时自动追加后端分页 SQL（SQL Server 使用 `OFFSET/FETCH`，其余使用 `LIMIT/OFFSET`）。

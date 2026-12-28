@@ -73,20 +73,23 @@ namespace Sql::MySQL
 
         // === 查询辅助接口（统一返回通用 QueryResult） ===
 
-        /// @brief 引入基类的安全 Select 重载
-        using Sql::Connection::Select;
-
-        /// @brief      全表查询
+        /// @brief      全表查询（原始 SQL 片段，走 MySQL 原生快速路径）
         QueryResult Select(const std::string& columns, const std::string& tables,
                            const QueryPage& page = QueryPage{}) override;
-        /// @brief      带一个条件的查询
+        /// @brief      安全全表查询（列名列表与单个表名）
+        QueryResult Select(const std::vector<std::string>& columns, const std::string& table,
+                           const QueryPage& page = QueryPage{}) override;
+        /// @brief      安全全表查询（逗号分隔列名与单个表名）
+        QueryResult SelectSafe(const std::string& columns, const std::string& table,
+                               const QueryPage& page = QueryPage{}) override;
+        /// @brief      带一个原始条件的查询
         QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where,
                                 const QueryPage& page = QueryPage{}) override;
         /// @brief      带安全条件的查询（条件值由适配组件转义）
         QueryResult SelectWhere(const std::string& columns, const std::string& tables,
                                 const std::vector<DbCondition>& conditions,
                                 const QueryPage& page = QueryPage{}) override;
-        /// @brief      模糊查询
+        /// @brief      模糊查询（原始 SQL 片段）
         QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
                                const std::string& value, const QueryPage& page = QueryPage{}) override;
         /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
@@ -114,10 +117,11 @@ namespace Sql::MySQL
         /// @brief      断开连接
         bool DisConnect();
 
-        /// @brief      执行有返回结果的语句，取得 MySQL 原生结果集（内部使用）
-        /// @return     结果集；未连接、执行失败或无结果时返回 nullptr
-        /// @warning    结果集需调用方 mysql_free_result() 释放
-        MYSQL_RES* QueryReturn(const std::string sql);
+        /// @brief      使用 MySQL 原生接口执行查询
+        /// @param[in]  sql               完整 SQL
+        /// @param[in]  allowNoResultSet  true 时无结果集视为成功，false 时视为失败
+        /// @return     通用查询结果
+        QueryResult ExecuteQuery(const std::string& sql, bool allowNoResultSet);
 
         /// @brief      将 MySQL 原生结果集转换为通用 QueryResult（并释放结果集）
         QueryResult ConvertResult(MYSQL_RES* res);
