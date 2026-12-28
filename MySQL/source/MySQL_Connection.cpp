@@ -8,6 +8,75 @@
 
 namespace Sql::MySQL
 {
+    namespace
+    {
+        /// @brief 将 MySQL 字段类型转换为可读的数据格式名
+        std::string MySqlTypeName(enum_field_types type)
+        {
+            switch (type)
+            {
+            case MYSQL_TYPE_DECIMAL:
+            case MYSQL_TYPE_NEWDECIMAL:
+                return "DECIMAL";
+            case MYSQL_TYPE_TINY:
+                return "TINYINT";
+            case MYSQL_TYPE_SHORT:
+                return "SMALLINT";
+            case MYSQL_TYPE_LONG:
+                return "INT";
+            case MYSQL_TYPE_FLOAT:
+                return "FLOAT";
+            case MYSQL_TYPE_DOUBLE:
+                return "DOUBLE";
+            case MYSQL_TYPE_NULL:
+                return "NULL";
+            case MYSQL_TYPE_TIMESTAMP:
+            case MYSQL_TYPE_TIMESTAMP2:
+                return "TIMESTAMP";
+            case MYSQL_TYPE_LONGLONG:
+                return "BIGINT";
+            case MYSQL_TYPE_INT24:
+                return "MEDIUMINT";
+            case MYSQL_TYPE_DATE:
+            case MYSQL_TYPE_NEWDATE:
+                return "DATE";
+            case MYSQL_TYPE_TIME:
+            case MYSQL_TYPE_TIME2:
+                return "TIME";
+            case MYSQL_TYPE_DATETIME:
+            case MYSQL_TYPE_DATETIME2:
+                return "DATETIME";
+            case MYSQL_TYPE_YEAR:
+                return "YEAR";
+            case MYSQL_TYPE_VARCHAR:
+            case MYSQL_TYPE_VAR_STRING:
+                return "VARCHAR";
+            case MYSQL_TYPE_BIT:
+                return "BIT";
+            case MYSQL_TYPE_JSON:
+                return "JSON";
+            case MYSQL_TYPE_ENUM:
+                return "ENUM";
+            case MYSQL_TYPE_SET:
+                return "SET";
+            case MYSQL_TYPE_TINY_BLOB:
+                return "TINYBLOB";
+            case MYSQL_TYPE_MEDIUM_BLOB:
+                return "MEDIUMBLOB";
+            case MYSQL_TYPE_LONG_BLOB:
+                return "LONGBLOB";
+            case MYSQL_TYPE_BLOB:
+                return "BLOB";
+            case MYSQL_TYPE_STRING:
+                return "CHAR";
+            case MYSQL_TYPE_GEOMETRY:
+                return "GEOMETRY";
+            default:
+                return "UNKNOWN(" + std::to_string(static_cast<int>(type)) + ")";
+            }
+        }
+    } // namespace
+
     /// @brief      构造函数
     /// @param[in]  TempConnect true 临时连接；false 常驻连接
     /// @note       构造不发起网络连接，需再调用 Connect()
@@ -310,9 +379,11 @@ namespace Sql::MySQL
         const unsigned int fields = mysql_num_fields(res);
         MYSQL_FIELD* fieldInfo = mysql_fetch_fields(res);
         result.columns.reserve(fields);
+        result.formats.reserve(fields);
         for (unsigned int i = 0; i < fields; ++i)
         {
             result.columns.emplace_back(fieldInfo[i].name ? fieldInfo[i].name : "");
+            result.formats.emplace_back(MySqlTypeName(fieldInfo[i].type));
         }
 
         MYSQL_ROW row = nullptr;

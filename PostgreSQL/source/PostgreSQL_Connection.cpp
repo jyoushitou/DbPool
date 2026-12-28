@@ -23,6 +23,70 @@ namespace Sql::PostgreSQL
             }
             return message != nullptr ? std::string(message) : std::string();
         }
+
+        /// @brief 将 PostgreSQL 内置类型 OID 转换为可读的数据格式名
+        std::string PostgreSQLTypeName(Oid oid)
+        {
+            switch (oid)
+            {
+            case 16:
+                return "BOOLEAN";
+            case 17:
+                return "BYTEA";
+            case 18:
+                return "CHAR";
+            case 19:
+                return "NAME";
+            case 20:
+                return "BIGINT";
+            case 21:
+                return "SMALLINT";
+            case 23:
+                return "INTEGER";
+            case 25:
+                return "TEXT";
+            case 26:
+                return "OID";
+            case 114:
+                return "JSON";
+            case 142:
+                return "XML";
+            case 700:
+                return "REAL";
+            case 701:
+                return "DOUBLE PRECISION";
+            case 1042:
+                return "CHAR";
+            case 1043:
+                return "VARCHAR";
+            case 1082:
+                return "DATE";
+            case 1083:
+                return "TIME";
+            case 1114:
+                return "TIMESTAMP";
+            case 1184:
+                return "TIMESTAMP WITH TIME ZONE";
+            case 1186:
+                return "INTERVAL";
+            case 1266:
+                return "TIME WITH TIME ZONE";
+            case 1560:
+                return "BIT";
+            case 1562:
+                return "BIT VARYING";
+            case 1700:
+                return "NUMERIC";
+            case 2950:
+                return "UUID";
+            case 3802:
+                return "JSONB";
+            case 4072:
+                return "JSONPATH";
+            default:
+                return "OID:" + std::to_string(static_cast<unsigned int>(oid));
+            }
+        }
     } // namespace
 
     Connection::Connection(bool TempConnect) : Sql::Connection(TempConnect)
@@ -225,10 +289,12 @@ namespace Sql::PostgreSQL
 
         const int columns = PQnfields(native);
         result.columns.reserve(static_cast<size_t>(columns));
+        result.formats.reserve(static_cast<size_t>(columns));
         for (int i = 0; i < columns; ++i)
         {
             const char* name = PQfname(native, i);
             result.columns.emplace_back(name != nullptr ? name : "");
+            result.formats.emplace_back(PostgreSQLTypeName(PQftype(native, i)));
         }
 
         const int rows = PQntuples(native);

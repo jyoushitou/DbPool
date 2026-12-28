@@ -79,8 +79,9 @@ int main()
     }
 
     Sql::QueryResult result = conn->Query("SELECT v FROM t;");
-    if (!result.ok || result.columns.size() != 1 || result.columns[0] != "v" || result.table.size() != 1 ||
-        result.table[0].size() != 1 || !result.table[0][0].has_value() || *result.table[0][0] != "pool")
+    if (!result.ok || result.columns.size() != 1 || result.columns[0] != "v" || result.formats.size() != 1 ||
+        result.formats[0] != "TEXT" || result.table.size() != 1 || result.table[0].size() != 1 ||
+        !result.table[0][0].has_value() || *result.table[0][0] != "pool")
     {
         return Fail("query through pooled connection returned unexpected result");
     }

@@ -78,6 +78,65 @@ namespace Sql::SQLServer
             return message.empty() ? std::string("未知 ODBC 错误") : message;
         }
 
+        /// @brief 将 ODBC SQL 类型码转换为可读的数据格式名
+        std::string SqlServerTypeName(SQLSMALLINT type)
+        {
+            switch (type)
+            {
+            case SQL_CHAR:
+                return "CHAR";
+            case SQL_VARCHAR:
+                return "VARCHAR";
+            case SQL_LONGVARCHAR:
+                return "LONGVARCHAR";
+            case SQL_WCHAR:
+                return "WCHAR";
+            case SQL_WVARCHAR:
+                return "WVARCHAR";
+            case SQL_WLONGVARCHAR:
+                return "WLONGVARCHAR";
+            case SQL_DECIMAL:
+                return "DECIMAL";
+            case SQL_NUMERIC:
+                return "NUMERIC";
+            case SQL_SMALLINT:
+                return "SMALLINT";
+            case SQL_INTEGER:
+                return "INTEGER";
+            case SQL_REAL:
+                return "REAL";
+            case SQL_FLOAT:
+                return "FLOAT";
+            case SQL_DOUBLE:
+                return "DOUBLE";
+            case SQL_BIT:
+                return "BIT";
+            case SQL_TINYINT:
+                return "TINYINT";
+            case SQL_BIGINT:
+                return "BIGINT";
+            case SQL_BINARY:
+                return "BINARY";
+            case SQL_VARBINARY:
+                return "VARBINARY";
+            case SQL_LONGVARBINARY:
+                return "LONGVARBINARY";
+            case SQL_DATE:
+            case SQL_TYPE_DATE:
+                return "DATE";
+            case SQL_TIME:
+            case SQL_TYPE_TIME:
+                return "TIME";
+            case SQL_TIMESTAMP:
+            case SQL_TYPE_TIMESTAMP:
+                return "TIMESTAMP";
+            case SQL_GUID:
+                return "GUID";
+            default:
+                return "SQL_TYPE_" + std::to_string(static_cast<int>(type));
+            }
+        }
+
         /// @brief 转义 ODBC 连接字符串中的大括号值
         std::string EscapeBraces(const std::string& value)
         {
@@ -379,6 +438,7 @@ namespace Sql::SQLServer
         }
 
         result.columns.reserve(static_cast<size_t>(columnCount));
+        result.formats.reserve(static_cast<size_t>(columnCount));
         for (SQLSMALLINT i = 1; i <= columnCount; ++i)
         {
             SQLCHAR name[512] = {};
@@ -399,6 +459,7 @@ namespace Sql::SQLServer
             }
 
             result.columns.emplace_back(reinterpret_cast<const char*>(name));
+            result.formats.emplace_back(SqlServerTypeName(dataType));
         }
 
         while (true)

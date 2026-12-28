@@ -11,6 +11,29 @@
 
 namespace Sql::SQLite
 {
+    namespace
+    {
+        /// @brief 将 SQLite 动态值类型转换为可读的数据格式名
+        const char* SQLiteTypeName(int type)
+        {
+            switch (type)
+            {
+            case SQLITE_INTEGER:
+                return "INTEGER";
+            case SQLITE_FLOAT:
+                return "REAL";
+            case SQLITE_TEXT:
+                return "TEXT";
+            case SQLITE_BLOB:
+                return "BLOB";
+            case SQLITE_NULL:
+                return "NULL";
+            default:
+                return "UNKNOWN";
+            }
+        }
+    } // namespace
+
     Connection::Connection(bool TempConnect) : Sql::Connection(TempConnect)
     {
     }
@@ -171,14 +194,30 @@ namespace Sql::SQLite
 
         const int columns = sqlite3_column_count(stmt);
         result.columns.reserve(static_cast<size_t>(columns));
+        result.formats.reserve(static_cast<size_t>(columns));
         for (int i = 0; i < columns; ++i)
         {
             const char* name = sqlite3_column_name(stmt, i);
             result.columns.emplace_back(name != nullptr ? name : "");
+            const char* declaredType = sqlite3_column_decltype(stmt, i);
+            result.formats.emplace_back(declaredType != nullptr ? declaredType : "");
         }
 
+        bool firstRow = true;
         while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
         {
+            if (firstRow)
+            {
+                for (int i = 0; i < columns; ++i)
+                {
+                    if (result.formats[static_cast<size_t>(i)].empty())
+                    {
+                        result.formats[static_cast<size_t>(i)] = SQLiteTypeName(sqlite3_column_type(stmt, i));
+                    }
+                }
+                firstRow = false;
+            }
+
             QueryRow row;
             row.reserve(static_cast<size_t>(columns));
             for (int i = 0; i < columns; ++i)
