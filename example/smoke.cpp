@@ -62,7 +62,7 @@ int main()
             conn.Delete("t") != Sql::DbResult::NotConnected ||
             conn.DeleteWhere("t", {{"v", Sql::DbCompareOp::Equal, "x"}}) != Sql::DbResult::NotConnected)
         {
-            return Fail("all DML overrides on a closed connection should return NotConnected");
+            return Fail("all DML interfaces on a closed connection should return NotConnected");
         }
         if (conn.ExecuteDDL("CREATE TABLE t (id INTEGER);") != Sql::DbResult::NotConnected)
         {
@@ -72,7 +72,7 @@ int main()
             conn.Alter("t", "ADD COLUMN v INTEGER") != Sql::DbResult::NotConnected ||
             conn.Drop("t") != Sql::DbResult::NotConnected)
         {
-            return Fail("DDL overrides on a closed connection should return NotConnected");
+            return Fail("DDL interfaces on a closed connection should return NotConnected");
         }
         if (conn.Create("bad;table", "id INTEGER") != Sql::DbResult::InvalidParam ||
             conn.Create("t", "") != Sql::DbResult::InvalidParam ||
@@ -80,7 +80,7 @@ int main()
             conn.Drop("bad;table") != Sql::DbResult::InvalidParam ||
             conn.ExecuteDDL("") != Sql::DbResult::InvalidParam)
         {
-            return Fail("DDL overrides should reject invalid parameters with InvalidParam");
+            return Fail("DDL interfaces should reject invalid parameters with InvalidParam");
         }
         conn.SetDDLEnabled(false);
         if (conn.Create("t", "id INTEGER") != Sql::DbResult::Disabled ||
@@ -88,7 +88,7 @@ int main()
             conn.Drop("t") != Sql::DbResult::Disabled ||
             conn.ExecuteDDL("DROP TABLE t;") != Sql::DbResult::Disabled)
         {
-            return Fail("DDL overrides should respect SetDDLEnabled(false)");
+            return Fail("DDL interfaces should respect SetDDLEnabled(false)");
         }
         conn.SetDDLEnabled(true);
         Sql::QueryResult closedQuery = conn.Query("SELECT 1;");
@@ -112,7 +112,7 @@ int main()
         if (safeWhileRawDisabled.ok || safeWhileRawDisabled.status != Sql::QueryStatus::NotConnected ||
             safeWhileRawDisabled.error.empty())
         {
-            return Fail("SelectSafe() should still use the native path while raw query is disabled");
+            return Fail("SelectSafe() should still work while raw query is disabled");
         }
         conn.SetRawQueryEnabled(true);
         Sql::QueryResult invalidSafeSelect = conn.SelectSafe("1", "t");

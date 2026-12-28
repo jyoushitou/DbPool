@@ -66,55 +66,12 @@ namespace Sql::MySQL
         /// @brief      检查连接是否可用
         bool Ping() override;
 
-        // === 通用查询接口（Sql::Connection） ===
+        // === 基类接口的 MySQL 原生实现 ===
+        // 查询辅助接口与 DML/DDL 的校验、拼装逻辑复用 Sql::Connection，
+        // 底层分别由 QueryImpl() 与 QueryNoReturn() 执行。
 
         /// @brief      执行无返回结果的语句
         bool QueryNoReturn(const std::string& sql) override;
-
-        // === 查询辅助接口（统一返回通用 QueryResult） ===
-
-        /// @brief      全表查询（原始 SQL 片段，走 MySQL 原生快速路径）
-        QueryResult Select(const std::string& columns, const std::string& tables,
-                           const QueryPage& page = QueryPage{}) override;
-        /// @brief      安全全表查询（列名列表与单个表名）
-        QueryResult Select(const std::vector<std::string>& columns, const std::string& table,
-                           const QueryPage& page = QueryPage{}) override;
-        /// @brief      安全全表查询（逗号分隔列名与单个表名）
-        QueryResult SelectSafe(const std::string& columns, const std::string& table,
-                               const QueryPage& page = QueryPage{}) override;
-        /// @brief      带一个原始条件的查询
-        QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where,
-                                const QueryPage& page = QueryPage{}) override;
-        /// @brief      带安全条件的查询（条件值由适配组件转义）
-        QueryResult SelectWhere(const std::string& columns, const std::string& tables,
-                                const std::vector<DbCondition>& conditions,
-                                const QueryPage& page = QueryPage{}) override;
-        /// @brief      模糊查询（原始 SQL 片段）
-        QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
-                               const std::string& value, const QueryPage& page = QueryPage{}) override;
-        /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
-        QueryResult SelectLike(const std::string& columns, const std::string& tables,
-                               const DbCondition& condition, const QueryPage& page = QueryPage{}) override;
-
-        // === DML / DDL 接口（走 MySQL 原生快速路径） ===
-
-        /// @brief      插入一行数据
-        DbResult Insert(const std::string& table, const std::vector<DbFieldValue>& fields) override;
-        /// @brief      更新满足条件的数据
-        DbResult Update(const std::string& table, const std::vector<DbFieldValue>& fields,
-                        const std::vector<DbCondition>& conditions) override;
-        /// @brief      删除表内全部数据
-        DbResult Delete(const std::string& table) override;
-        /// @brief      按条件删除数据
-        DbResult DeleteWhere(const std::string& table, const std::vector<DbCondition>& conditions) override;
-        /// @brief      创建表
-        DbResult Create(const std::string& table, const std::string& definition) override;
-        /// @brief      修改表结构
-        DbResult Alter(const std::string& table, const std::string& action) override;
-        /// @brief      删除表
-        DbResult Drop(const std::string& table) override;
-        /// @brief      执行 DDL 语句
-        DbResult ExecuteDDL(const std::string& sql) override;
 
         // === 其他 ===
         /// @brief      日志归档（未实现）
@@ -136,29 +93,6 @@ namespace Sql::MySQL
 
         /// @brief      断开连接
         bool DisConnect();
-
-        /// @brief      使用 MySQL 原生接口执行查询
-        /// @param[in]  sql               完整 SQL
-        /// @param[in]  allowNoResultSet  true 时无结果集视为成功，false 时视为失败
-        /// @return     通用查询结果
-        QueryResult ExecuteQuery(const std::string& sql, bool allowNoResultSet);
-
-        /// @brief      执行不返回结果集的 SQL，返回数据库状态
-        /// @param[in]  sql 完整 SQL
-        /// @return     Success / Failed / NotConnected
-        DbResult ExecuteNoResult(const std::string& sql);
-
-        /// @brief      向 SQL 追加转义后的字段值
-        /// @param[in]  value 字段值；nullopt 输出 NULL
-        /// @param[in,out] sql 正在构造的 SQL
-        /// @return     true 追加成功；false 未连接或值包含 NUL
-        bool AppendValueLiteral(const DbValue& value, std::string& sql) const;
-
-        /// @brief      向 SQL 追加 WHERE 条件（多个条件按 AND 组合）
-        /// @param[in]  conditions 非空条件列表
-        /// @param[in,out] sql 正在构造的 SQL
-        /// @return     Success / Failed / InvalidParam
-        DbResult AppendConditionsSql(const std::vector<DbCondition>& conditions, std::string& sql) const;
 
         /// @brief      将 MySQL 原生结果集转换为通用 QueryResult（并释放结果集）
         QueryResult ConvertResult(MYSQL_RES* res);

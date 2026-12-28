@@ -395,8 +395,8 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 `SelectLike(columns, tables, where, value)` 与 `SelectLike(columns, tables, condition)`，均返回 `Sql::QueryResult`。
 `Select(columns, table)` 接收列名 vector，`SelectSafe` 接收逗号分隔的简单列名，两者都只允许单个简单表名并逐项校验；
 带 `DbCondition` 的重载会校验表名、列名和条件运算符，并由适配组件转义条件值；原始 `where`、`value` 以及原始
-`Select` 的 `columns`、`tables` 会直接拼接到 SQL，外部输入需先自行校验。MySQL 适配组件覆盖全部查询辅助接口，
-统一使用 `mysql_real_query` 原生执行路径并按结果行数预留转换容量；其余适配组件使用基类通用实现。
+`Select` 的 `columns`、`tables` 会直接拼接到 SQL，外部输入需先自行校验。MySQL 适配组件在底层 `QueryImpl()` 中
+使用 `mysql_real_query` 原生执行路径，并在结果转换时按行数预留容量；查询辅助接口复用基类统一实现。
 
 所有 `Select*` 查询辅助接口都支持可选的 `QueryPage{page, pageSize}` 分页参数，默认 `page=1`、`pageSize=0` 表示不分页；
 `pageSize>0` 时自动追加后端分页 SQL（SQL Server 使用 `OFFSET/FETCH`，其余使用 `LIMIT/OFFSET`）。
@@ -426,8 +426,8 @@ DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop
 表名会做标识符校验；`definition` 和 `action` 仍是 DDL SQL 片段，只能传入可信内容。这个开关不会限制
 `QueryNoReturn` 直接执行任意 SQL。
 
-MySQL 适配组件对上述 DML 与 DDL 接口均提供原生实现：直接在 MySQL 连接内完成参数校验、值转义和 SQL 拼装，
-通过 `mysql_real_query` 执行；DML/DDL 的参数校验顺序、DDL 开关状态、返回码和 DDL 成功后的表结构刷新与基类一致。
+MySQL 适配组件复用基类的 DML 与 DDL 校验和 SQL 拼装逻辑，底层执行仍通过 MySQL 原生 `QueryNoReturn()` 的
+`mysql_real_query` 路径，不重复实现高层接口。
 
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
 禁用时会返回 `ok=false`、`status=Sql::QueryStatus::Disabled` 且不执行 SQL。该开关作用于 `Query()` 以及接收原始
