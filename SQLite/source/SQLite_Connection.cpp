@@ -270,6 +270,7 @@ namespace Sql::SQLite
 
         if (db == nullptr || !Connecting)
         {
+            result.status = QueryStatus::NotConnected;
             result.error = "SQLite 数据库未连接";
             Utils::Out::Release::outErr(result.error);
             return result;
@@ -279,6 +280,7 @@ namespace Sql::SQLite
         int rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
         if (rc != SQLITE_OK)
         {
+            result.status = QueryStatus::Failed;
             result.error = sqlite3_errmsg(db);
             Utils::Out::Release::outErr("SQLite 查询准备失败：" + result.error);
             return result;
@@ -289,6 +291,7 @@ namespace Sql::SQLite
         {
             SetUpdateLastTime();
             result.ok = true;
+            result.status = QueryStatus::Success;
             return result;
         }
 
@@ -367,6 +370,7 @@ namespace Sql::SQLite
 
         if (rc != SQLITE_DONE)
         {
+            result.status = QueryStatus::Failed;
             result.error = sqlite3_errmsg(db);
             Utils::Out::Release::outErr("SQLite 查询执行失败：" + result.error);
             sqlite3_finalize(stmt);
@@ -376,6 +380,7 @@ namespace Sql::SQLite
         sqlite3_finalize(stmt);
         SetUpdateLastTime();
         result.ok = true;
+        result.status = QueryStatus::Success;
         return result;
     }
 

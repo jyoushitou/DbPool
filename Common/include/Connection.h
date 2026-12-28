@@ -45,54 +45,80 @@ namespace Sql
 
         /// @brief      执行 SQL 并返回通用结果
         /// @param[in]  sql 完整 SQL
-        /// @return     通用查询结果；失败时 ok 为 false 且 error 有原因
+        /// @return     通用查询结果；失败时 ok 为 false、status 为具体状态且 error 有原因
         QueryResult Query(const std::string& sql);
 
-        /// @brief      全表查询
+        /// @brief      全表查询（原始 SQL 片段）
         /// @param[in]  columns 列名或 SQL 表达式，如 "id,name"
         /// @param[in]  tables  表名或 JOIN 表达式
+        /// @param[in]  page    分页参数；强制分页开启时 pageSize 必须大于 0
         /// @return     通用查询结果
         /// @warning    columns 与 tables 会直接拼接到 SQL，外部输入需先自行校验
         /// @note       受 SetRawQueryEnabled 开关控制
-        virtual QueryResult Select(const std::string& columns, const std::string& tables);
+        virtual QueryResult Select(const std::string& columns, const std::string& tables,
+                                   const QueryPage& page = QueryPage{});
+
+        /// @brief      安全全表查询（只允许简单列名和单个简单表名）
+        /// @param[in]  columns 列名列表，如 {"id", "name"}；仅允许单个 "*" 表示全部列
+        /// @param[in]  table   单个表名
+        /// @param[in]  page    分页参数；强制分页开启时 pageSize 必须大于 0
+        /// @return     通用查询结果
+        /// @note       不受 SetRawQueryEnabled 开关限制
+        virtual QueryResult Select(const std::vector<std::string>& columns, const std::string& table,
+                                   const QueryPage& page = QueryPage{});
+
+        /// @brief      安全全表查询（逗号分隔的简单列名和单个简单表名）
+        /// @param[in]  columns 列名列表，如 "id,name"；支持 "*"
+        /// @param[in]  table   单个表名
+        /// @param[in]  page    分页参数；强制分页开启时 pageSize 必须大于 0
+        /// @return     通用查询结果
+        /// @note       不受 SetRawQueryEnabled 开关限制
+        virtual QueryResult SelectSafe(const std::string& columns, const std::string& table,
+                                       const QueryPage& page = QueryPage{});
 
         /// @brief      带原始条件的查询
         /// @param[in]  columns 列名或 SQL 表达式
         /// @param[in]  tables  表名或 JOIN 表达式
         /// @param[in]  where   条件表达式，如 "id=1"
+        /// @param[in]  page    分页参数；强制分页开启时 pageSize 必须大于 0
         /// @return     通用查询结果
         /// @warning    where 是 SQL 片段，外部输入需先自行校验
         /// @note       受 SetRawQueryEnabled 开关控制
-        virtual QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where);
+        virtual QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where,
+                                        const QueryPage& page = QueryPage{});
 
         /// @brief      带安全条件的查询（条件值由适配组件转义）
         /// @param[in]  columns    列名，支持 "*"
         /// @param[in]  tables     表名
         /// @param[in]  conditions 非空条件列表，多个条件按 AND 组合
+        /// @param[in]  page       分页参数；强制分页开启时 pageSize 必须大于 0
         /// @return     通用查询结果
         /// @note       不受 SetRawQueryEnabled 开关限制
         virtual QueryResult SelectWhere(const std::string& columns, const std::string& tables,
-                                        const std::vector<DbCondition>& conditions);
+                                        const std::vector<DbCondition>& conditions,
+                                        const QueryPage& page = QueryPage{});
 
         /// @brief      模糊查询
         /// @param[in]  columns 列名或 SQL 表达式
         /// @param[in]  tables  表名
         /// @param[in]  where   条件列
         /// @param[in]  value   匹配值 SQL 字面量，如 "'%abc%'"
+        /// @param[in]  page    分页参数；强制分页开启时 pageSize 必须大于 0
         /// @return     通用查询结果
         /// @warning    where 与 value 不做转义，外部输入请先自行转义
         /// @note       受 SetRawQueryEnabled 开关控制
         virtual QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
-                                       const std::string& value);
+                                       const std::string& value, const QueryPage& page = QueryPage{});
 
         /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
         /// @param[in]  columns   列名，支持 "*"
         /// @param[in]  tables    表名
         /// @param[in]  condition LIKE 条件；op 必须为 DbCompareOp::Like
+        /// @param[in]  page      分页参数；强制分页开启时 pageSize 必须大于 0
         /// @return     通用查询结果
         /// @note       不受 SetRawQueryEnabled 开关限制
         virtual QueryResult SelectLike(const std::string& columns, const std::string& tables,
-                                       const DbCondition& condition);
+                                       const DbCondition& condition, const QueryPage& page = QueryPage{});
 
         /// @brief      获取当前数据库下所有表的结构
         /// @return     表结构数组的只读引用；未连接时为空
@@ -108,6 +134,13 @@ namespace Sql
 
         /// @brief      是否允许直接使用 Query(sql) 执行裸 SQL
         bool IsRawQueryEnabled() const noexcept;
+
+        /// @brief      设置是否强制 Select 查询辅助接口携带分页参数
+        /// @param[in]  enabled true 强制分页；false 不强制
+        void SetForcePaginationEnabled(bool enabled) noexcept;
+
+        /// @brief      是否强制分页
+        bool IsForcePaginationEnabled() const noexcept;
 
         /// @brief      插入一行数据
         /// @param[in]  table  表名；只允许简单标识符（可带点号分隔的 schema）
@@ -196,10 +229,22 @@ namespace Sql
         DbResult BuildConditionsSql(const std::vector<DbCondition>& conditions, std::string& out) const;
 
         /// @brief 检查裸 SQL 查询开关；禁用时填充失败结果
-        /// @param[out] result    失败时写入的错误结果
+        /// @param[out] result    禁用时写入的错误结果，status 为 QueryStatus::Disabled
         /// @param[in]  operation 操作名称，用于错误信息
         /// @return     true 允许执行；false 已被禁用
         bool CheckRawQueryEnabled(QueryResult& result, const char* operation) const;
+
+        /// @brief 校验分页参数与强制分页开关，并生成分页 SQL 片段
+        /// @param[in]  page   分页参数
+        /// @param[out] clause 分页 SQL 片段；不需要分页时为空
+        /// @param[out] result 校验失败时的错误结果，status 为 QueryStatus::InvalidParam
+        /// @return     true 允许执行；false 校验失败
+        bool BuildPaginationSql(const QueryPage& page, std::string& clause, QueryResult& result) const;
+
+        /// @brief 生成后端分页 SQL 片段（默认 LIMIT/OFFSET）
+        /// @param[in]  offset 跳过的行数
+        /// @param[in]  limit  返回的最大行数
+        virtual std::string PaginationClause(std::size_t offset, std::size_t limit) const;
 
         /// @brief 校验一个值是否符合列数据类型与列约束
         /// @param[in]  value      待校验值；nullopt 表示 NULL
@@ -235,5 +280,6 @@ namespace Sql
     private:
         bool ddlEnabled_ = true;      ///< 是否允许通过 ExecuteDDL 执行 DDL
         bool rawQueryEnabled_ = true; ///< 是否允许直接使用 Query 执行裸 SQL
+        bool forcePaginationEnabled_ = false; ///< 是否强制 Select 查询辅助接口携带分页参数
     };
 } // namespace Sql

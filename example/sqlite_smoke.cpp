@@ -20,6 +20,11 @@ namespace
         return 1;
     }
 
+    bool HasStatus(const Sql::QueryResult& result, Sql::QueryStatus status)
+    {
+        return result.status == status && result.ok == (status == Sql::QueryStatus::Success);
+    }
+
     class InterfaceProbe : public Sql::Connection
     {
     public:
@@ -121,7 +126,7 @@ int main()
     }
 
     Sql::QueryResult result = conn.Query("SELECT id, name, score FROM users ORDER BY id;");
-    if (!result.ok)
+    if (!HasStatus(result, Sql::QueryStatus::Success))
     {
         return Fail(("SELECT failed: " + result.error).c_str());
     }
@@ -231,14 +236,40 @@ int main()
 
     Sql::Connection& baseConnection = conn;
     Sql::QueryResult selected = baseConnection.Select("id, name", "users");
-    if (!selected.ok || selected.data.table.columns.size() != 2 || selected.data.rows.size() != 3)
+    if (!HasStatus(selected, Sql::QueryStatus::Success) || selected.data.table.columns.size() != 2 ||
+        selected.data.rows.size() != 3)
     {
         return Fail("generic Select() failed");
     }
 
+    Sql::QueryResult vectorSelected = baseConnection.Select(std::vector<std::string>{"id", "name"}, "users");
+    if (!HasStatus(vectorSelected, Sql::QueryStatus::Success) || vectorSelected.data.table.columns.size() != 2 ||
+        vectorSelected.data.rows.size() != 3)
+    {
+        return Fail("safe Select() with column vector failed");
+    }
+    Sql::QueryResult safeSelected = baseConnection.SelectSafe("id, name", "users");
+    if (!HasStatus(safeSelected, Sql::QueryStatus::Success) || safeSelected.data.table.columns.size() != 2 ||
+        safeSelected.data.rows.size() != 3)
+    {
+        return Fail("SelectSafe() failed");
+    }
+    Sql::QueryResult unsafeSelected =
+        baseConnection.SelectSafe("id", "users join users as u on users.id = u.id");
+    if (!HasStatus(unsafeSelected, Sql::QueryStatus::InvalidParam) || unsafeSelected.error.empty())
+    {
+        return Fail("SelectSafe() accepted a JOIN expression");
+    }
+    Sql::QueryResult invalidVectorColumn = baseConnection.Select(std::vector<std::string>{"id; DROP TABLE users"}, "users");
+    if (!HasStatus(invalidVectorColumn, Sql::QueryStatus::InvalidParam) || invalidVectorColumn.error.empty())
+    {
+        return Fail("safe Select() accepted an invalid column identifier");
+    }
+
     const std::vector<Sql::DbCondition> conditions{{"name", Sql::DbCompareOp::Equal, "bob"}};
     Sql::QueryResult filtered = baseConnection.SelectWhere("id, name", "users", conditions);
-    if (!filtered.ok || filtered.data.table.columns.size() != 2 || filtered.data.rows.size() != 1 ||
+    if (!HasStatus(filtered, Sql::QueryStatus::Success) || filtered.data.table.columns.size() != 2 ||
+        filtered.data.rows.size() != 1 ||
         filtered.data.rows[0].size() != 2 || !filtered.data.rows[0][1].has_value() ||
         *filtered.data.rows[0][1] != "bob")
     {
@@ -246,14 +277,16 @@ int main()
     }
 
     Sql::QueryResult rawFiltered = baseConnection.SelectWhere("id", "users", "id = 1");
-    if (!rawFiltered.ok || rawFiltered.data.rows.size() != 1 || !rawFiltered.data.rows[0][0].has_value() ||
+    if (!HasStatus(rawFiltered, Sql::QueryStatus::Success) || rawFiltered.data.rows.size() != 1 ||
+        !rawFiltered.data.rows[0][0].has_value() ||
         *rawFiltered.data.rows[0][0] != "1")
     {
         return Fail("generic SelectWhere() with raw condition failed");
     }
 
     Sql::QueryResult likeResult = baseConnection.SelectLike("id, name", "users", "name", "'a%'");
-    if (!likeResult.ok || likeResult.data.rows.size() != 1 || !likeResult.data.rows[0][1].has_value() ||
+    if (!HasStatus(likeResult, Sql::QueryStatus::Success) || likeResult.data.rows.size() != 1 ||
+        !likeResult.data.rows[0][1].has_value() ||
         *likeResult.data.rows[0][1] != "alice")
     {
         return Fail("generic SelectLike() failed");
@@ -261,41 +294,129 @@ int main()
 
     Sql::QueryResult safeLike = baseConnection.SelectLike(
         "id, name", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Like, "a%"});
-    if (!safeLike.ok || safeLike.data.rows.size() != 1 || !safeLike.data.rows[0][1].has_value() ||
+    if (!HasStatus(safeLike, Sql::QueryStatus::Success) || safeLike.data.rows.size() != 1 ||
+        !safeLike.data.rows[0][1].has_value() ||
         *safeLike.data.rows[0][1] != "alice")
     {
         return Fail("safe SelectLike() failed");
     }
     Sql::QueryResult wrongLikeOp = baseConnection.SelectLike(
         "id", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Equal, "alice"});
-    if (wrongLikeOp.ok || wrongLikeOp.error.empty())
+    if (!HasStatus(wrongLikeOp, Sql::QueryStatus::InvalidParam) || wrongLikeOp.error.empty())
     {
         return Fail("SelectLike() accepted a non-LIKE condition");
     }
     Sql::QueryResult quotedLike = baseConnection.SelectLike(
         "id", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Like, "%' OR '1'='1"});
-    if (!quotedLike.ok || !quotedLike.data.rows.empty())
+    if (!HasStatus(quotedLike, Sql::QueryStatus::Success) || !quotedLike.data.rows.empty())
     {
         return Fail("safe SelectLike() pattern was not escaped");
+    }
+
+    Sql::QueryResult pagedRaw = baseConnection.Select("id", "users", Sql::QueryPage{2, 2});
+    if (!HasStatus(pagedRaw, Sql::QueryStatus::Success) || pagedRaw.data.rows.size() != 1)
+    {
+        return Fail("Select() pagination failed");
+    }
+    Sql::QueryResult pagedSafe = baseConnection.SelectSafe("id, name", "users", Sql::QueryPage{1, 2});
+    if (!HasStatus(pagedSafe, Sql::QueryStatus::Success) || pagedSafe.data.rows.size() != 2)
+    {
+        return Fail("SelectSafe() pagination failed");
+    }
+    Sql::QueryResult pagedVector =
+        baseConnection.Select(std::vector<std::string>{"id"}, "users", Sql::QueryPage{1, 2});
+    if (!HasStatus(pagedVector, Sql::QueryStatus::Success) || pagedVector.data.rows.size() != 2)
+    {
+        return Fail("safe Select() pagination failed");
+    }
+    Sql::QueryResult pagedWhere =
+        baseConnection.SelectWhere("id, name", "users", conditions, Sql::QueryPage{1, 1});
+    if (!HasStatus(pagedWhere, Sql::QueryStatus::Success) || pagedWhere.data.rows.size() != 1)
+    {
+        return Fail("SelectWhere() pagination failed");
+    }
+    Sql::QueryResult invalidPage = baseConnection.SelectSafe("id", "users", Sql::QueryPage{0, 2});
+    if (!HasStatus(invalidPage, Sql::QueryStatus::InvalidParam) || invalidPage.error.empty())
+    {
+        return Fail("SelectSafe() accepted page 0");
+    }
+
+    conn.SetForcePaginationEnabled(true);
+    if (!conn.IsForcePaginationEnabled())
+    {
+        return Fail("SetForcePaginationEnabled() failed");
+    }
+    Sql::QueryResult missingPageRaw = baseConnection.Select("id", "users");
+    Sql::QueryResult missingPageSafe = baseConnection.SelectSafe("id, name", "users");
+    Sql::QueryResult missingPageVector = baseConnection.Select(std::vector<std::string>{"id"}, "users");
+    Sql::QueryResult missingPageWhere = baseConnection.SelectWhere("id", "users", conditions);
+    Sql::QueryResult missingPageLike = baseConnection.SelectLike(
+        "id", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Like, "a%"});
+    Sql::QueryResult missingPageRawWhere = baseConnection.SelectWhere("id", "users", "id = 1");
+    Sql::QueryResult missingPageRawLike = baseConnection.SelectLike("id", "users", "name", "'a%'");
+    if (missingPageRaw.ok || missingPageRaw.error.find("分页") == std::string::npos ||
+        missingPageSafe.ok || missingPageSafe.error.find("分页") == std::string::npos ||
+        missingPageVector.ok || missingPageVector.error.find("分页") == std::string::npos ||
+        missingPageWhere.ok || missingPageWhere.error.find("分页") == std::string::npos ||
+        missingPageLike.ok || missingPageLike.error.find("分页") == std::string::npos ||
+        missingPageRawWhere.ok || missingPageRawWhere.error.find("分页") == std::string::npos ||
+        missingPageRawLike.ok || missingPageRawLike.error.find("分页") == std::string::npos)
+    {
+        return Fail("forced pagination did not reject queries without page parameters");
+    }
+    if (missingPageRaw.status != Sql::QueryStatus::InvalidParam ||
+        missingPageSafe.status != Sql::QueryStatus::InvalidParam ||
+        missingPageVector.status != Sql::QueryStatus::InvalidParam ||
+        missingPageWhere.status != Sql::QueryStatus::InvalidParam ||
+        missingPageLike.status != Sql::QueryStatus::InvalidParam ||
+        missingPageRawWhere.status != Sql::QueryStatus::InvalidParam ||
+        missingPageRawLike.status != Sql::QueryStatus::InvalidParam)
+    {
+        return Fail("forced pagination rejection should report InvalidParam");
+    }
+    Sql::QueryResult pagedWhenForced = baseConnection.SelectSafe("id, name", "users", Sql::QueryPage{1, 2});
+    if (!HasStatus(pagedWhenForced, Sql::QueryStatus::Success) || pagedWhenForced.data.rows.size() != 2)
+    {
+        return Fail("pagination failed while forced pagination was enabled");
+    }
+    conn.SetForcePaginationEnabled(false);
+    if (conn.IsForcePaginationEnabled())
+    {
+        return Fail("SetForcePaginationEnabled(false) failed");
     }
 
     conn.SetRawQueryEnabled(false);
     Sql::QueryResult blockedSelect = baseConnection.Select("id", "users");
     Sql::QueryResult blockedWhere = baseConnection.SelectWhere("id", "users", "id = 1");
     Sql::QueryResult blockedLike = baseConnection.SelectLike("id", "users", "name", "'a%'");
-    if (blockedSelect.ok || blockedSelect.error.empty() || blockedWhere.ok || blockedWhere.error.empty() ||
-        blockedLike.ok || blockedLike.error.empty())
+    if (!HasStatus(blockedSelect, Sql::QueryStatus::Disabled) || blockedSelect.error.empty() ||
+        !HasStatus(blockedWhere, Sql::QueryStatus::Disabled) || blockedWhere.error.empty() ||
+        !HasStatus(blockedLike, Sql::QueryStatus::Disabled) || blockedLike.error.empty())
     {
         return Fail("raw Select helpers should respect the raw query switch");
     }
     Sql::QueryResult safeWhileDisabled = baseConnection.SelectWhere("id, name", "users", conditions);
-    if (!safeWhileDisabled.ok || safeWhileDisabled.data.rows.size() != 1)
+    if (!HasStatus(safeWhileDisabled, Sql::QueryStatus::Success) || safeWhileDisabled.data.rows.size() != 1)
     {
         return Fail("safe SelectWhere() should work while raw query is disabled");
     }
+    Sql::QueryResult safeSelectWhileDisabled = baseConnection.SelectSafe("id, name", "users");
+    if (!HasStatus(safeSelectWhileDisabled, Sql::QueryStatus::Success) ||
+        safeSelectWhileDisabled.data.rows.size() != 3)
+    {
+        return Fail("SelectSafe() should work while raw query is disabled");
+    }
+    Sql::QueryResult vectorSelectWhileDisabled =
+        baseConnection.Select(std::vector<std::string>{"id", "name"}, "users");
+    if (!HasStatus(vectorSelectWhileDisabled, Sql::QueryStatus::Success) ||
+        vectorSelectWhileDisabled.data.rows.size() != 3)
+    {
+        return Fail("safe Select(vector) should work while raw query is disabled");
+    }
     Sql::QueryResult safeLikeWhileDisabled = baseConnection.SelectLike(
         "id, name", "users", Sql::DbCondition{"name", Sql::DbCompareOp::Like, "a%"});
-    if (!safeLikeWhileDisabled.ok || safeLikeWhileDisabled.data.rows.size() != 1 ||
+    if (!HasStatus(safeLikeWhileDisabled, Sql::QueryStatus::Success) ||
+        safeLikeWhileDisabled.data.rows.size() != 1 ||
         !safeLikeWhileDisabled.data.rows[0][1].has_value() ||
         *safeLikeWhileDisabled.data.rows[0][1] != "alice")
     {
@@ -304,7 +425,8 @@ int main()
     conn.SetRawQueryEnabled(true);
 
     Sql::QueryResult empty = conn.Query("SELECT id, name FROM users WHERE id < 0;");
-    if (!empty.ok || empty.data.table.columns.size() != 2 || empty.data.table.columns[0] != "id" ||
+    if (!HasStatus(empty, Sql::QueryStatus::Success) || empty.data.table.columns.size() != 2 ||
+        empty.data.table.columns[0] != "id" ||
         empty.data.table.columns[1] != "name" || empty.data.table.formats.size() != 2 ||
         empty.data.table.formats[0] != Sql::DbType::Int32 || empty.data.table.formats[1] != Sql::DbType::String ||
         empty.data.table.constraints.size() != 2 || !empty.data.table.constraints[0].primaryKey || !empty.data.rows.empty())
@@ -313,10 +435,17 @@ int main()
     }
 
     Sql::QueryResult noResult = conn.Query("UPDATE users SET score = score WHERE id < 0;");
-    if (!noResult.ok || !noResult.data.table.columns.empty() || !noResult.data.table.formats.empty() ||
+    if (!HasStatus(noResult, Sql::QueryStatus::Success) || !noResult.data.table.columns.empty() ||
+        !noResult.data.table.formats.empty() ||
         !noResult.data.table.constraints.empty() || !noResult.data.rows.empty())
     {
         return Fail("statement without result set should have empty table metadata and rows");
+    }
+
+    Sql::QueryResult sqlFailure = conn.Query("SELECT * FROM missing_table;");
+    if (!HasStatus(sqlFailure, Sql::QueryStatus::Failed) || sqlFailure.error.empty())
+    {
+        return Fail("SQL execution failure should report Failed");
     }
 
     if (!conn.Ping())
@@ -333,6 +462,11 @@ int main()
     {
         return Fail("DisConnect() did not clear cached table structures");
     }
+    Sql::QueryResult disconnected = conn.Query("SELECT 1;");
+    if (!HasStatus(disconnected, Sql::QueryStatus::NotConnected) || disconnected.error.empty())
+    {
+        return Fail("query after DisConnect() should report NotConnected");
+    }
 
     if (!conn.Connect(config))
     {
@@ -344,7 +478,8 @@ int main()
         return Fail("Connect() did not load table structures");
     }
     Sql::QueryResult count = conn.Query("SELECT COUNT(*) FROM users;");
-    if (!count.ok || count.data.table.formats.size() != 1 || count.data.table.formats[0] != Sql::DbType::Int32 ||
+    if (!HasStatus(count, Sql::QueryStatus::Success) || count.data.table.formats.size() != 1 ||
+        count.data.table.formats[0] != Sql::DbType::Int32 ||
         count.data.rows.size() != 1 || !count.data.rows[0][0].has_value() || *count.data.rows[0][0] != "3")
     {
         return Fail("query after reconnect failed");

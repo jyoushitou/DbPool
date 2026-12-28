@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 /// @brief       测试内部实现
 namespace
@@ -60,18 +61,40 @@ int main()
         {
             return Fail("DDL on a closed connection should return NotConnected");
         }
+        Sql::QueryResult closedQuery = conn.Query("SELECT 1;");
+        if (closedQuery.ok || closedQuery.status != Sql::QueryStatus::NotConnected || closedQuery.error.empty())
+        {
+            return Fail("Query() on a closed connection should report NotConnected");
+        }
         Sql::QueryResult selectResult = conn.Select("1", "t");
-        if (selectResult.ok || selectResult.error.empty())
+        if (selectResult.ok || selectResult.status != Sql::QueryStatus::NotConnected || selectResult.error.empty())
         {
             return Fail("Select() on a closed connection should return a failed QueryResult");
         }
         conn.SetRawQueryEnabled(false);
         Sql::QueryResult blockedSelect = conn.Select("1", "t");
-        if (blockedSelect.ok || blockedSelect.error.find("已禁用") == std::string::npos)
+        if (blockedSelect.ok || blockedSelect.status != Sql::QueryStatus::Disabled ||
+            blockedSelect.error.find("已禁用") == std::string::npos)
         {
             return Fail("Select() should respect the raw query switch");
         }
         conn.SetRawQueryEnabled(true);
+        Sql::QueryResult invalidSafeSelect = conn.SelectSafe("1", "t");
+        if (invalidSafeSelect.ok || invalidSafeSelect.status != Sql::QueryStatus::InvalidParam ||
+            invalidSafeSelect.error.empty())
+        {
+            return Fail("SelectSafe() should reject an invalid identifier with InvalidParam");
+        }
+        Sql::QueryResult vectorSelect = conn.Select(std::vector<std::string>{"id"}, "t");
+        if (vectorSelect.ok || vectorSelect.status != Sql::QueryStatus::NotConnected || vectorSelect.error.empty())
+        {
+            return Fail("safe Select(vector) on a closed connection should return a failed QueryResult");
+        }
+        Sql::QueryResult safeSelect = conn.SelectSafe("id", "t");
+        if (safeSelect.ok || safeSelect.status != Sql::QueryStatus::NotConnected || safeSelect.error.empty())
+        {
+            return Fail("SelectSafe() on a closed connection should return a failed QueryResult");
+        }
     }
 
     // 2) 通用连接池：未 init 时等待队列可用，shutdown 可安全清理

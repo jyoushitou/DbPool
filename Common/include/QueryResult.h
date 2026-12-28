@@ -20,6 +20,13 @@ namespace Sql
     /// @brief 结果表中的一行数据；NULL 用 std::nullopt 表示
     using QueryRow = std::vector<std::optional<std::string>>;
 
+    /// @brief 分页参数
+    struct QueryPage
+    {
+        std::size_t page = 1;     ///< 页码，从 1 开始
+        std::size_t pageSize = 0; ///< 每页行数；0 表示不分页
+    };
+
     /// @brief 列默认值的通用存储类型：NULL、布尔、有符号/无符号整数、浮点或字符串
     using QueryDefaultValueType =
         std::variant<std::nullptr_t, bool, std::int64_t, std::uint64_t, double, std::string>;
@@ -60,13 +67,25 @@ namespace Sql
         std::vector<QueryRow> rows; ///< 数据行；无结果集时为空
     };
 
+    /// @brief 查询结果状态码（与 DML / DDL 使用的 DbResult 区分）
+    enum class QueryStatus : int
+    {
+        Success = 0,      ///< 查询成功（空结果集也算成功）
+        Failed = 1,       ///< SQL 或数据库驱动执行失败
+        Disabled = 2,     ///< 查询接口被开关禁用（例如裸 SQL 查询）
+        NotConnected = 3, ///< 连接尚未建立或已断开
+        InvalidParam = 4  ///< 查询参数校验失败
+    };
+
     /// @brief 通用查询结果（各数据库适配组件的 Query() 统一返回此类型）
+    /// @note  查询接口填充结果时始终保证 ok == (status == QueryStatus::Success)
     struct QueryResult
     {
-        bool ok = false;     ///< SQL 是否执行成功（空结果集也算成功）
-        std::string error;   ///< 失败原因（ok == false 时有值）
-        std::string info;    ///< 附加信息（数据库返回的提示、命令状态或详细信息；可能为空）
-        QueryData data;      ///< 查询数据；无结果集时为空
+        bool ok = false;                          ///< SQL 是否执行成功（空结果集也算成功）；等价于 status == QueryStatus::Success
+        std::string error;                        ///< 失败原因（ok == false 时有值）
+        std::string info;                         ///< 附加信息（数据库返回的提示、命令状态或详细信息；可能为空）
+        QueryData data;                           ///< 查询数据；无结果集时为空
+        QueryStatus status = QueryStatus::Failed; ///< 查询状态码；未填充时默认为 Failed
     };
 
     /// @brief 字段值；std::nullopt 表示 SQL NULL

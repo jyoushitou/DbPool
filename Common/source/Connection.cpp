@@ -597,6 +597,46 @@ namespace Sql
         return Connecting;
     }
 
+    bool Connection::BuildPaginationSql(const QueryPage& page, std::string& clause, QueryResult& result) const
+    {
+        clause.clear();
+        if (page.pageSize == 0)
+        {
+            if (forcePaginationEnabled_)
+            {
+                result = QueryResult{};
+                result.status = QueryStatus::InvalidParam;
+                result.error = "强制分页已开启：查询必须指定分页参数";
+                return false;
+            }
+            return true;
+        }
+
+        if (page.page == 0)
+        {
+            result = QueryResult{};
+            result.status = QueryStatus::InvalidParam;
+            result.error = "分页参数非法：页码必须从 1 开始";
+            return false;
+        }
+        if (page.page - 1 > std::numeric_limits<std::size_t>::max() / page.pageSize)
+        {
+            result = QueryResult{};
+            result.status = QueryStatus::InvalidParam;
+            result.error = "分页参数非法：分页偏移量溢出";
+            return false;
+        }
+
+        const std::size_t offset = (page.page - 1) * page.pageSize;
+        clause = PaginationClause(offset, page.pageSize);
+        return true;
+    }
+
+    std::string Connection::PaginationClause(std::size_t offset, std::size_t limit) const
+    {
+        return " limit " + std::to_string(limit) + " offset " + std::to_string(offset);
+    }
+
     bool Connection::CheckRawQueryEnabled(QueryResult& result, const char* operation) const
     {
         if (rawQueryEnabled_)
@@ -605,6 +645,7 @@ namespace Sql
         }
 
         result = QueryResult{};
+        result.status = QueryStatus::Disabled;
         result.error = std::string(operation != nullptr ? operation : "Query") + " 已禁用：不允许直接执行裸 SQL";
         Utils::Out::Release::outErr(result.error);
         return false;
@@ -621,33 +662,111 @@ namespace Sql
         return QueryImpl(sql);
     }
 
-    QueryResult Connection::Select(const std::string& columns, const std::string& tables)
+    QueryResult Connection::Select(const std::string& columns, const std::string& tables, const QueryPage& page)
     {
         QueryResult result;
         if (!CheckRawQueryEnabled(result, "Select"))
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + tables + ";");
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return QueryImpl("select " + columns + " from " + tables + pagination + ";");
+    }
+
+    QueryResult Connection::Select(const std::vector<std::string>& columns, const std::string& table,
+                                   const QueryPage& page)
+    {
+        QueryResult result;
+        if (columns.empty())
+        {
+            result.status = QueryStatus::InvalidParam;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string columnList;
+        if (columns.size() == 1 && columns[0] == "*")
+        {
+            columnList = "*";
+        }
+        else
+        {
+            for (std::size_t i = 0; i < columns.size(); ++i)
+            {
+                if (!ValidateIdentifier(columns[i]))
+                {
+                    result.status = QueryStatus::InvalidParam;
+                    result.error = "查询参数校验失败";
+                    return result;
+                }
+                if (i != 0)
+                {
+                    columnList += ", ";
+                }
+                columnList += columns[i];
+            }
+        }
+
+        if (!ValidateIdentifier(table))
+        {
+            result.status = QueryStatus::InvalidParam;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return QueryImpl("select " + columnList + " from " + table + pagination + ";");
+    }
+
+    QueryResult Connection::SelectSafe(const std::string& columns, const std::string& table, const QueryPage& page)
+    {
+        QueryResult result;
+        if (!ValidateIdentifierList(columns, true) || !ValidateIdentifier(table))
+        {
+            result.status = QueryStatus::InvalidParam;
+            result.error = "查询参数校验失败";
+            return result;
+        }
+
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return QueryImpl("select " + columns + " from " + table + pagination + ";");
     }
 
     QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
-                                        const std::string& where)
+                                        const std::string& where, const QueryPage& page)
     {
         QueryResult result;
         if (!CheckRawQueryEnabled(result, "SelectWhere"))
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + tables + " where " + where + ";");
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return QueryImpl("select " + columns + " from " + tables + " where " + where + pagination + ";");
     }
 
     QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
-                                        const std::vector<DbCondition>& conditions)
+                                        const std::vector<DbCondition>& conditions, const QueryPage& page)
     {
+        QueryResult result;
         if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
         {
-            QueryResult result;
+            result.status = QueryStatus::InvalidParam;
             result.error = "查询参数校验失败";
             return result;
         }
@@ -656,37 +775,50 @@ namespace Sql
         const DbResult conditionStatus = BuildConditionsSql(conditions, where);
         if (conditionStatus != DbResult::Success)
         {
-            QueryResult result;
+            result.status =
+                conditionStatus == DbResult::InvalidParam ? QueryStatus::InvalidParam : QueryStatus::Failed;
             result.error = "查询条件校验失败";
             return result;
         }
 
-        return QueryImpl("select " + columns + " from " + tables + " where " + where + ";");
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return QueryImpl("select " + columns + " from " + tables + " where " + where + pagination + ";");
     }
 
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
-                                       const std::string& where, const std::string& value)
+                                       const std::string& where, const std::string& value, const QueryPage& page)
     {
         QueryResult result;
         if (!CheckRawQueryEnabled(result, "SelectLike"))
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + tables + " where " + where + " like " + value + ";");
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return QueryImpl("select " + columns + " from " + tables + " where " + where + " like " + value +
+                         pagination + ";");
     }
 
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
-                                       const DbCondition& condition)
+                                       const DbCondition& condition, const QueryPage& page)
     {
+        QueryResult result;
         if (condition.op != DbCompareOp::Like)
         {
-            QueryResult result;
+            result.status = QueryStatus::InvalidParam;
             result.error = "SelectLike 条件运算符必须为 LIKE";
             return result;
         }
         if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
         {
-            QueryResult result;
+            result.status = QueryStatus::InvalidParam;
             result.error = "查询参数校验失败";
             return result;
         }
@@ -695,12 +827,18 @@ namespace Sql
         const DbResult conditionStatus = BuildConditionsSql(std::vector<DbCondition>{condition}, where);
         if (conditionStatus != DbResult::Success)
         {
-            QueryResult result;
+            result.status =
+                conditionStatus == DbResult::InvalidParam ? QueryStatus::InvalidParam : QueryStatus::Failed;
             result.error = "查询条件校验失败";
             return result;
         }
 
-        return QueryImpl("select " + columns + " from " + tables + " where " + where + ";");
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return QueryImpl("select " + columns + " from " + tables + " where " + where + pagination + ";");
     }
 
     void Connection::SetRawQueryEnabled(bool enabled) noexcept
@@ -711,6 +849,16 @@ namespace Sql
     bool Connection::IsRawQueryEnabled() const noexcept
     {
         return rawQueryEnabled_;
+    }
+
+    void Connection::SetForcePaginationEnabled(bool enabled) noexcept
+    {
+        forcePaginationEnabled_ = enabled;
+    }
+
+    bool Connection::IsForcePaginationEnabled() const noexcept
+    {
+        return forcePaginationEnabled_;
     }
 
     DbResult Connection::Insert(const std::string& table, const std::vector<DbFieldValue>& fields)

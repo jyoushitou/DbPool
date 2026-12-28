@@ -390,6 +390,7 @@ namespace Sql::SQLServer
 
         if (!Connecting || dbc == SQL_NULL_HDBC)
         {
+            result.status = QueryStatus::NotConnected;
             result.error = "SQL Server 数据库未连接";
             Utils::Out::Release::outErr(result.error);
             return result;
@@ -399,6 +400,7 @@ namespace Sql::SQLServer
         SQLRETURN rc = SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
         if (!SQL_SUCCEEDED(rc))
         {
+            result.status = QueryStatus::Failed;
             result.error = DiagText(SQL_HANDLE_DBC, dbc);
             Utils::Out::Release::outErr("SQL Server 分配语句句柄失败：" + result.error);
             return result;
@@ -407,6 +409,7 @@ namespace Sql::SQLServer
         rc = SQLExecDirect(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(sql.c_str())), SQL_NTS);
         if (!SQL_SUCCEEDED(rc))
         {
+            result.status = QueryStatus::Failed;
             result.error = DiagText(SQL_HANDLE_STMT, stmt);
             Utils::Out::Release::outErr("SQL Server 查询失败：" + result.error);
             SQLFreeHandle(SQL_HANDLE_STMT, stmt);
@@ -417,6 +420,7 @@ namespace Sql::SQLServer
         rc = SQLNumResultCols(stmt, &columnCount);
         if (!SQL_SUCCEEDED(rc))
         {
+            result.status = QueryStatus::Failed;
             result.error = DiagText(SQL_HANDLE_STMT, stmt);
             Utils::Out::Release::outErr("SQL Server 获取列数失败：" + result.error);
             SQLFreeHandle(SQL_HANDLE_STMT, stmt);
@@ -429,6 +433,7 @@ namespace Sql::SQLServer
             SQLFreeHandle(SQL_HANDLE_STMT, stmt);
             SetUpdateLastTime();
             result.ok = true;
+            result.status = QueryStatus::Success;
             return result;
         }
 
@@ -448,6 +453,7 @@ namespace Sql::SQLServer
                                 &nameLength, &dataType, &columnSize, &decimalDigits, &nullable);
             if (!SQL_SUCCEEDED(rc))
             {
+                result.status = QueryStatus::Failed;
                 result.error = DiagText(SQL_HANDLE_STMT, stmt);
                 Utils::Out::Release::outErr("SQL Server 获取列名失败：" + result.error);
                 SQLFreeHandle(SQL_HANDLE_STMT, stmt);
@@ -473,6 +479,7 @@ namespace Sql::SQLServer
             }
             if (!SQL_SUCCEEDED(rc))
             {
+                result.status = QueryStatus::Failed;
                 result.error = DiagText(SQL_HANDLE_STMT, stmt);
                 Utils::Out::Release::outErr("SQL Server 读取结果失败：" + result.error);
                 SQLFreeHandle(SQL_HANDLE_STMT, stmt);
@@ -505,6 +512,7 @@ namespace Sql::SQLServer
                     }
                     if (!SQL_SUCCEEDED(rc))
                     {
+                        result.status = QueryStatus::Failed;
                         result.error = DiagText(SQL_HANDLE_STMT, stmt);
                         Utils::Out::Release::outErr("SQL Server 获取字段值失败：" + result.error);
                         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
@@ -536,6 +544,7 @@ namespace Sql::SQLServer
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
         SetUpdateLastTime();
         result.ok = true;
+        result.status = QueryStatus::Success;
         return result;
     }
 
@@ -560,6 +569,13 @@ namespace Sql::SQLServer
             }
         }
         return true;
+    }
+
+    /// @brief 生成 SQL Server 分页 SQL 片段
+    std::string Connection::PaginationClause(std::size_t offset, std::size_t limit) const
+    {
+        return " order by (select null) offset " + std::to_string(offset) + " rows fetch next " +
+               std::to_string(limit) + " rows only";
     }
 
 } // namespace Sql::SQLServer

@@ -258,6 +258,7 @@ namespace Sql::PostgreSQL
 
         if (conn == nullptr || !Connecting)
         {
+            result.status = QueryStatus::NotConnected;
             result.error = "PostgreSQL 数据库未连接";
             Utils::Out::Release::outErr(result.error);
             return result;
@@ -266,6 +267,7 @@ namespace Sql::PostgreSQL
         PGresult* native = PQexec(conn, sql.c_str());
         if (native == nullptr)
         {
+            result.status = QueryStatus::Failed;
             result.error = ErrorText(native, conn);
             Utils::Out::Release::outErr("PostgreSQL 查询失败：" + result.error);
             return result;
@@ -282,11 +284,13 @@ namespace Sql::PostgreSQL
             PQclear(native);
             SetUpdateLastTime();
             result.ok = true;
+            result.status = QueryStatus::Success;
             return result;
         }
 
         if (status != PGRES_TUPLES_OK)
         {
+            result.status = QueryStatus::Failed;
             result.error = ErrorText(native, conn);
             Utils::Out::Release::outErr("PostgreSQL 查询失败：" + result.error);
             PQclear(native);
@@ -335,6 +339,7 @@ namespace Sql::PostgreSQL
         PQclear(native);
         SetUpdateLastTime();
         result.ok = true;
+        result.status = QueryStatus::Success;
         return result;
     }
 

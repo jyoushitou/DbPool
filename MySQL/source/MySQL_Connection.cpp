@@ -322,6 +322,7 @@ namespace Sql::MySQL
 
         if (!Connecting || !conn)
         {
+            result.status = QueryStatus::NotConnected;
             result.error = "MySQL数据库未连接";
             Utils::Out::Release::outErr(result.error);
             return result;
@@ -329,6 +330,7 @@ namespace Sql::MySQL
 
         if (mysql_query(conn, sql.c_str()) != 0)
         {
+            result.status = QueryStatus::Failed;
             result.error = mysql_error(conn);
             Utils::Out::Release::outErr(result.error);
             return result;
@@ -339,6 +341,7 @@ namespace Sql::MySQL
         {
             if (mysql_field_count(conn) > 0)
             {
+                result.status = QueryStatus::Failed;
                 result.error = mysql_error(conn);
                 Utils::Out::Release::outErr(result.error);
                 return result;
@@ -352,6 +355,7 @@ namespace Sql::MySQL
                 result.info = info;
             }
             result.ok = true;
+            result.status = QueryStatus::Success;
             return result;
         }
 
@@ -367,14 +371,16 @@ namespace Sql::MySQL
 
         if (res == nullptr)
         {
-            if (conn != nullptr)
+            if (!Connecting || conn == nullptr)
             {
-                const char* error = mysql_error(conn);
-                result.error = (error != nullptr && *error != '\0') ? error : "MySQL 查询失败";
+                result.status = QueryStatus::NotConnected;
+                result.error = "MySQL 数据库未连接";
             }
             else
             {
-                result.error = "MySQL 数据库未连接";
+                result.status = QueryStatus::Failed;
+                const char* error = mysql_error(conn);
+                result.error = (error != nullptr && *error != '\0') ? error : "MySQL 查询失败";
             }
             return result;
         }
@@ -434,6 +440,7 @@ namespace Sql::MySQL
 
         mysql_free_result(res);
         result.ok = true;
+        result.status = QueryStatus::Success;
         return result;
     }
 
@@ -466,14 +473,19 @@ namespace Sql::MySQL
     /// @param[in]  columns 列名，如 "id,name"
     /// @param[in]  tables  表名
     /// @return     通用查询结果
-    QueryResult Connection::Select(const std::string& columns, const std::string& tables)
+    QueryResult Connection::Select(const std::string& columns, const std::string& tables, const QueryPage& page)
     {
         QueryResult result;
         if (!CheckRawQueryEnabled(result, "Select"))
         {
             return result;
         }
-        return ConvertResult(QueryReturn("select " + columns + " from " + tables + ";"));
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return ConvertResult(QueryReturn("select " + columns + " from " + tables + pagination + ";"));
     }
 
     /// @brief      带一个条件的查询
@@ -481,23 +493,30 @@ namespace Sql::MySQL
     /// @param[in]  tables  表名
     /// @param[in]  where   条件表达式，如 "id=1"
     /// @return     通用查询结果
-    QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables, const std::string& where)
+    QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables, const std::string& where,
+                                        const QueryPage& page)
     {
         QueryResult result;
         if (!CheckRawQueryEnabled(result, "SelectWhere"))
         {
             return result;
         }
-        return ConvertResult(QueryReturn("select " + columns + " from " + tables + " where " + where + ";"));
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return ConvertResult(QueryReturn("select " + columns + " from " + tables + " where " + where + pagination + ";"));
     }
 
     /// @brief      带安全条件的查询（条件值由适配组件转义）
     QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
-                                        const std::vector<DbCondition>& conditions)
+                                        const std::vector<DbCondition>& conditions, const QueryPage& page)
     {
+        QueryResult result;
         if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
         {
-            QueryResult result;
+            result.status = QueryStatus::InvalidParam;
             result.error = "查询参数校验失败";
             return result;
         }
@@ -506,13 +525,19 @@ namespace Sql::MySQL
         const DbResult conditionStatus = BuildConditionsSql(conditions, where);
         if (conditionStatus != DbResult::Success)
         {
-            QueryResult result;
+            result.status =
+                conditionStatus == DbResult::InvalidParam ? QueryStatus::InvalidParam : QueryStatus::Failed;
             result.error = "查询条件校验失败";
             return result;
         }
 
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
         return ConvertResult(
-            QueryReturn("select " + columns + " from " + tables + " where " + where + ";"));
+            QueryReturn("select " + columns + " from " + tables + " where " + where + pagination + ";"));
     }
 
     /// @brief      模糊查询
@@ -523,30 +548,37 @@ namespace Sql::MySQL
     /// @return     通用查询结果
     /// @warning    不做转义，外部输入请先自行转义
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
-                                       const std::string& where, const std::string& value)
+                                       const std::string& where, const std::string& value, const QueryPage& page)
     {
         QueryResult result;
         if (!CheckRawQueryEnabled(result, "SelectLike"))
         {
             return result;
         }
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
         return ConvertResult(
-            QueryReturn("select " + columns + " from " + tables + " where " + where + " like " + value + ";"));
+            QueryReturn("select " + columns + " from " + tables + " where " + where + " like " + value +
+                        pagination + ";"));
     }
 
     /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
-                                       const DbCondition& condition)
+                                       const DbCondition& condition, const QueryPage& page)
     {
+        QueryResult result;
         if (condition.op != DbCompareOp::Like)
         {
-            QueryResult result;
+            result.status = QueryStatus::InvalidParam;
             result.error = "SelectLike 条件运算符必须为 LIKE";
             return result;
         }
         if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
         {
-            QueryResult result;
+            result.status = QueryStatus::InvalidParam;
             result.error = "查询参数校验失败";
             return result;
         }
@@ -555,12 +587,19 @@ namespace Sql::MySQL
         const DbResult conditionStatus = BuildConditionsSql(std::vector<DbCondition>{condition}, where);
         if (conditionStatus != DbResult::Success)
         {
-            QueryResult result;
+            result.status =
+                conditionStatus == DbResult::InvalidParam ? QueryStatus::InvalidParam : QueryStatus::Failed;
             result.error = "查询条件校验失败";
             return result;
         }
 
-        return ConvertResult(QueryReturn("select " + columns + " from " + tables + " where " + where + ";"));
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return result;
+        }
+        return ConvertResult(
+            QueryReturn("select " + columns + " from " + tables + " where " + where + pagination + ";"));
     }
 
     /// @brief 查询当前数据库中的所有表名

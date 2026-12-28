@@ -79,7 +79,8 @@ int main()
     }
 
     Sql::QueryResult result = conn->Query("SELECT v FROM t;");
-    if (!result.ok || result.data.table.columns.size() != 1 || result.data.table.columns[0] != "v" ||
+    if (!result.ok || result.status != Sql::QueryStatus::Success || result.data.table.columns.size() != 1 ||
+        result.data.table.columns[0] != "v" ||
         result.data.table.formats.size() != 1 || result.data.table.formats[0] != Sql::DbType::String ||
         result.data.table.constraints.size() != 1 || !result.data.table.constraints[0].nullable ||
         result.data.rows.size() != 1 || result.data.rows[0].size() != 1 ||
@@ -168,7 +169,7 @@ int main()
         return Fail("raw Query disable switch failed");
     }
     Sql::QueryResult blocked = conn->Query("SELECT 1;");
-    if (blocked.ok || blocked.error.empty())
+    if (blocked.ok || blocked.status != Sql::QueryStatus::Disabled || blocked.error.empty())
     {
         return Fail("disabled Query() should fail");
     }
@@ -183,7 +184,8 @@ int main()
         return Fail("raw Query re-enable failed");
     }
     Sql::QueryResult afterEnable = conn->Query("SELECT COUNT(*) FROM t;");
-    if (!afterEnable.ok || afterEnable.data.rows.size() != 1 || !afterEnable.data.rows[0][0].has_value() ||
+    if (!afterEnable.ok || afterEnable.status != Sql::QueryStatus::Success || afterEnable.data.rows.size() != 1 ||
+        !afterEnable.data.rows[0][0].has_value() ||
         *afterEnable.data.rows[0][0] != "1")
     {
         return Fail("Query() did not work after re-enabling");

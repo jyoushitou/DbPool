@@ -25,7 +25,7 @@ int main()
     }
 
     Sql::QueryResult result = conn.Query("SELECT 1;");
-    if (result.ok || result.error.empty())
+    if (result.ok || result.status != Sql::QueryStatus::NotConnected || result.error.empty())
     {
         std::printf("dbpool postgresql smoke test FAILED: query on closed connection should fail\n");
         return 1;

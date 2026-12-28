@@ -73,19 +73,25 @@ namespace Sql::MySQL
 
         // === 查询辅助接口（统一返回通用 QueryResult） ===
 
+        /// @brief 引入基类的安全 Select 重载
+        using Sql::Connection::Select;
+
         /// @brief      全表查询
-        QueryResult Select(const std::string& columns, const std::string& tables) override;
+        QueryResult Select(const std::string& columns, const std::string& tables,
+                           const QueryPage& page = QueryPage{}) override;
         /// @brief      带一个条件的查询
-        QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where) override;
+        QueryResult SelectWhere(const std::string& columns, const std::string& tables, const std::string& where,
+                                const QueryPage& page = QueryPage{}) override;
         /// @brief      带安全条件的查询（条件值由适配组件转义）
         QueryResult SelectWhere(const std::string& columns, const std::string& tables,
-                                const std::vector<DbCondition>& conditions) override;
+                                const std::vector<DbCondition>& conditions,
+                                const QueryPage& page = QueryPage{}) override;
         /// @brief      模糊查询
         QueryResult SelectLike(const std::string& columns, const std::string& tables, const std::string& where,
-                               const std::string& value) override;
+                               const std::string& value, const QueryPage& page = QueryPage{}) override;
         /// @brief      带安全 LIKE 条件的查询（条件值由适配组件转义）
         QueryResult SelectLike(const std::string& columns, const std::string& tables,
-                               const DbCondition& condition) override;
+                               const DbCondition& condition, const QueryPage& page = QueryPage{}) override;
 
         // === 其他 ===
         /// @brief      日志归档（未实现）

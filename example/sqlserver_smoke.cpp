@@ -35,7 +35,7 @@ int main()
     }
 
     Sql::QueryResult closedResult = conn.Query("SELECT 1;");
-    if (closedResult.ok || closedResult.error.empty())
+    if (closedResult.ok || closedResult.status != Sql::QueryStatus::NotConnected || closedResult.error.empty())
     {
         return Fail("query on closed connection should fail");
     }
@@ -70,7 +70,8 @@ int main()
     }
 
     Sql::QueryResult one = liveConn.Query("SELECT 1 AS one;");
-    if (!one.ok || one.data.table.columns.size() != 1 || one.data.table.columns[0] != "one" ||
+    if (!one.ok || one.status != Sql::QueryStatus::Success || one.data.table.columns.size() != 1 ||
+        one.data.table.columns[0] != "one" ||
         one.data.table.formats.size() != 1 || one.data.table.formats[0] != Sql::DbType::Int32 ||
         one.data.table.constraints.size() != 1 || one.data.rows.size() != 1 || one.data.rows[0].size() != 1 ||
         !one.data.rows[0][0].has_value() || *one.data.rows[0][0] != "1")
@@ -88,7 +89,8 @@ int main()
 
     Sql::QueryResult rows =
         liveConn.Query("SELECT id, name, CAST(NULL AS INT) AS score FROM #dbpool_sqlserver_smoke ORDER BY id;");
-    if (!rows.ok || rows.data.table.columns.size() != 3 || rows.data.table.formats.size() != 3 ||
+    if (!rows.ok || rows.status != Sql::QueryStatus::Success || rows.data.table.columns.size() != 3 ||
+        rows.data.table.formats.size() != 3 ||
         rows.data.table.formats[0] != Sql::DbType::Int32 || rows.data.table.constraints.size() != 3 ||
         rows.data.rows.size() != 2)
     {

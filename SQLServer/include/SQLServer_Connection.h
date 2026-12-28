@@ -83,6 +83,9 @@ namespace Sql::SQLServer
         /// @brief 查询当前数据库中的所有表名
         bool QueryTableNames(std::vector<std::string>& names) override;
 
+        /// @brief 生成 SQL Server 分页 SQL 片段
+        std::string PaginationClause(std::size_t offset, std::size_t limit) const override;
+
     private:
         Connection(const Connection&) = delete;
         Connection& operator=(const Connection&) = delete;

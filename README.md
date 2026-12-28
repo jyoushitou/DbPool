@@ -66,7 +66,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
 - 🔌 **通用单连接接口** — `Connection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
-- 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（`data` 为 `Sql::QueryData`，包含 `table` 表结构与列约束和 `rows` 二维数据行，另含 NULL、错误与附加信息）
+- 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（`data` 为 `Sql::QueryData`，包含 `table` 表结构与列约束和 `rows` 二维数据行，`status` 为 `Sql::QueryStatus` 状态码，另含 `ok`、错误与附加信息）
 - 🧵 **线程池并发执行** — RPC 微服务可配置线程数，业务任务异步并发执行
 - 🔐 **配置中心接入** — 由配置中心（ServiceID=4）下发 MySQL 连接参数，支持热更新配置
 - 🔌 **TCP 长连接** — 基于 Boost.Asio / jyoushitou-commonnet 的独立 TCP RPC 服务
@@ -343,11 +343,16 @@ if (sqlServer.Connect(sqlServerConfig))
 }
 ```
 
-`Sql::QueryRow`、`Sql::QueryDefaultValue`、`Sql::QueryColumnConstraint`、`Sql::QueryTable`、`Sql::QueryData` 与
-`Sql::QueryResult` 定义在
+`Sql::QueryRow`、`Sql::QueryPage`、`Sql::QueryDefaultValue`、`Sql::QueryColumnConstraint`、`Sql::QueryTable`、
+`Sql::QueryData` 与 `Sql::QueryResult` 定义在
 `Common/include/QueryResult.h`；`DbValue`、`DbFieldValue`、`DbCompareOp` 与 `DbCondition` 也在该头文件中。
-`QueryResult` 包含 `ok`（是否成功）、`error`（失败原因）、`info`（附加信息，可能为空）
-和 `data`（`QueryData` 查询数据）。`QueryData` 包含 `table`（`QueryTable`）和 `rows`（二维数据行，单元格类型为
+`QueryResult` 包含 `ok`（是否成功）、`status`（`Sql::QueryStatus` 状态码）、`error`（失败原因）、
+`info`（附加信息，可能为空）和 `data`（`QueryData` 查询数据）。查询接口填充结果时始终保证
+`ok == (status == Sql::QueryStatus::Success)`：执行成功（包括空结果集和无结果集语句）时 `status` 为 `Success`，
+数据库执行失败时为 `Failed`，裸 SQL 开关禁用时为 `Disabled`，未连接时为 `NotConnected`，
+标识符、条件或分页参数校验失败时为 `InvalidParam`。`Sql::QueryStatus` 定义在 `Common/include/QueryResult.h`；
+DML / DDL 接口仍使用定义在 `Common/include/DbPoolConfig.h` 的 `Sql::DbResult`。
+`QueryData` 包含 `table`（`QueryTable`）和 `rows`（二维数据行，单元格类型为
 `std::optional<std::string>`，SQL NULL 对应 `std::nullopt`）。`QueryTable` 包含 `name`（表名）、`columns`（列名数组）、
 `formats`（按列顺序保存 `Sql::DbType`
 数据类型枚举的数组；枚举定义在 `Common/include/DbPoolConfig.h`，如 `Int32`、`String`、`DateTime`、`Json` 等）
@@ -376,13 +381,21 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 加载表结构，断开连接时清空；可通过 `GetTableStructures()` 读取，`RefreshTableStructures()` 手动刷新。
 `ExecuteDDL` 成功后会刷新该数组；直接通过 `QueryNoReturn` 执行 DDL 后需调用 `RefreshTableStructures()` 手动同步。
 
-`Sql::Connection` 还提供通用查询辅助接口 `Select(columns, tables)`、`SelectWhere(columns, tables, where)`、
-`SelectWhere(columns, tables, conditions)`、`SelectLike(columns, tables, where, value)` 与
-`SelectLike(columns, tables, condition)`，均返回 `Sql::QueryResult`。带 `DbCondition` 的重载会校验表名、列名和条件运算符，
-并由适配组件转义条件值；原始 `where`、`value` 以及 `Select` 的 `columns`、`tables` 会直接拼接到 SQL，外部输入需先自行校验。
-MySQL 适配组件保留基于原生结果集转换的实现并覆盖这些接口，其余后端使用基类通用实现。接收原始 SQL 片段的 `Select`、
-`SelectWhere(columns, tables, where)` 与 `SelectLike(columns, tables, where, value)` 会经过 `SetRawQueryEnabled` 开关检查；
-带 `DbCondition` 的 `SelectWhere` 与 `SelectLike` 不受该开关限制。
+`Sql::Connection` 还提供通用查询辅助接口 `Select(columns, tables)`、`Select(columns, table)`、
+`SelectSafe(columns, table)`、`SelectWhere(columns, tables, where)`、`SelectWhere(columns, tables, conditions)`、
+`SelectLike(columns, tables, where, value)` 与 `SelectLike(columns, tables, condition)`，均返回 `Sql::QueryResult`。
+`Select(columns, table)` 接收列名 vector，`SelectSafe` 接收逗号分隔的简单列名，两者都只允许单个简单表名并逐项校验；
+带 `DbCondition` 的重载会校验表名、列名和条件运算符，并由适配组件转义条件值；原始 `where`、`value` 以及原始
+`Select` 的 `columns`、`tables` 会直接拼接到 SQL，外部输入需先自行校验。MySQL 适配组件保留基于原生结果集转换的实现
+并覆盖对应接口，其余重载使用基类通用实现。
+
+所有 `Select*` 查询辅助接口都支持可选的 `QueryPage{page, pageSize}` 分页参数，默认 `page=1`、`pageSize=0` 表示不分页；
+`pageSize>0` 时自动追加后端分页 SQL（SQL Server 使用 `OFFSET/FETCH`，其余使用 `LIMIT/OFFSET`）。
+`SetForcePaginationEnabled(true)` 开启强制分页后，未提供 `pageSize>0` 的 `QueryPage` 查询会直接返回
+`ok=false`、`status=Sql::QueryStatus::InvalidParam` 及错误原因；该开关只作用于 `Select*` 查询辅助接口，不影响 `Query`、
+`QueryNoReturn` 和内部表结构查询。
+接收原始 SQL 片段的 `Select`、`SelectWhere(columns, tables, where)` 与 `SelectLike(columns, tables, where, value)`
+还会经过 `SetRawQueryEnabled` 开关检查；列向量 `Select`、`SelectSafe` 及带 `DbCondition` 的重载不受该开关限制。
 
 `Sql::Connection` 的 DML 辅助接口统一返回 `Sql::DbResult`：
 
@@ -405,9 +418,11 @@ DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop
 `QueryNoReturn` 直接执行任意 SQL。
 
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
-禁用时会返回 `ok=false` 且不执行 SQL。该开关作用于 `Query()` 以及接收原始 SQL 片段的 `Select`、
+禁用时会返回 `ok=false`、`status=Sql::QueryStatus::Disabled` 且不执行 SQL。该开关作用于 `Query()` 以及接收原始
+SQL 片段的 `Select`、
 `SelectWhere(columns, tables, where)` 与 `SelectLike(columns, tables, where, value)`；不影响 `QueryNoReturn`、
-带 `DbCondition` 的 `SelectWhere` / `SelectLike`、DML / DDL 辅助接口以及各适配组件自有的原生查询接口。
+列向量 `Select`、`SelectSafe`、带 `DbCondition` 的 `SelectWhere` / `SelectLike`、DML / DDL 辅助接口以及各适配组件
+自有的原生查询接口。
 
 ### 通用连接池用法
 
