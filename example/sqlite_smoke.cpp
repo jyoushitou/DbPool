@@ -569,6 +569,35 @@ int main()
         return Fail("SQL execution failure should report Failed");
     }
 
+    if (conn.Create("ddl_options_t", "id INTEGER PRIMARY KEY, name TEXT NOT NULL",
+                    "WITHOUT ROWID; DROP TABLE users") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("ddl_copy_t", "DELETE FROM users") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("bad;table", "SELECT 1") != Sql::DbResult::InvalidParam)
+    {
+        return Fail("SQLite DDL extensions accepted invalid parameters");
+    }
+    if (conn.Create("ddl_options_t", "id INTEGER PRIMARY KEY, name TEXT NOT NULL",
+                    "STRICT, WITHOUT ROWID") != Sql::DbResult::Success)
+    {
+        return Fail("SQLite Create() with table options failed");
+    }
+    if (conn.CreateAs("ddl_copy_t", "SELECT id, name FROM users") != Sql::DbResult::Success)
+    {
+        return Fail("SQLite CreateAs() failed");
+    }
+    Sql::QueryResult copiedCount = conn.Query("SELECT COUNT(*) FROM ddl_copy_t;");
+    if (!HasStatus(copiedCount, Sql::QueryStatus::Success) || copiedCount.data.rows.size() != 1 ||
+        !copiedCount.data.rows[0][0].has_value() || *copiedCount.data.rows[0][0] != "3")
+    {
+        return Fail("SQLite CreateAs() did not copy query rows");
+    }
+    if (conn.Drop("ddl_copy_t") != Sql::DbResult::Success ||
+        conn.Drop("ddl_options_t") != Sql::DbResult::Success || conn.GetTableStructures().size() != 1 ||
+        conn.GetTableStructures().count("users") != 1)
+    {
+        return Fail("SQLite DDL extensions did not refresh table structures");
+    }
+
     if (!conn.Ping())
     {
         return Fail("Ping() failed on an open SQLite connection");

@@ -478,6 +478,24 @@ conn.CreateAs("users_backup", "SELECT * FROM users", "ENGINE=InnoDB DEFAULT CHAR
 `Alter(table, action)` 的 `action` 已经可以传入 MySQL 专属子句（如 `ENGINE=InnoDB`）；更复杂的完整 DDL 仍可使用
 `ExecuteDDL(sql)`。
 
+SQLite 适配组件同样提供两个单连接 DDL 扩展：
+
+- `Create(table, definition, tableOptions)`：创建表并追加 SQLite 表级选项。
+- `CreateAs(table, selectSql)`：通过 SELECT 结果创建表（`CREATE TABLE ... AS SELECT`）。
+
+```cpp
+conn.Create("users",
+            "id INTEGER PRIMARY KEY, name TEXT NOT NULL",
+            "STRICT, WITHOUT ROWID");
+
+conn.CreateAs("users_backup", "SELECT id, name FROM users");
+// create table users_backup as SELECT id, name FROM users;
+```
+
+`tableOptions` 可使用 SQLite 的 `STRICT`、`WITHOUT ROWID` 等表级选项，多个选项用逗号分隔；SQLite 的
+`CREATE TABLE ... AS SELECT` 不支持表级选项，因此 `CreateAs` 不接收 `tableOptions`。这两个接口复用基类的安全校验和
+`ExecuteDDL()` 执行流程，受 `SetDDLEnabled()` 控制，并保持相同的返回码与表结构刷新行为。
+
 PostgreSQL 适配组件同样提供 `Create(table, definition, tableOptions)` 与
 `CreateAs(table, selectSql, tableOptions = "")`：
 

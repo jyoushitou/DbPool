@@ -44,6 +44,28 @@ namespace Sql::SQLite
         /// @brief      执行不返回结果集的 SQL
         bool QueryNoReturn(const std::string& sql) override;
 
+        // === SQLite 专属 DDL 扩展 ===
+
+        /// @brief      保留基类的 Create(table, definition)
+        using Sql::Connection::Create;
+
+        /// @brief      创建表并追加 SQLite 表级选项
+        /// @param[in]  table        表名
+        /// @param[in]  definition   列定义与约束，如 "id INTEGER PRIMARY KEY, name TEXT NOT NULL"
+        /// @param[in]  tableOptions 表级选项，如 "STRICT"、"WITHOUT ROWID" 或 "STRICT, WITHOUT ROWID"；可为空
+        /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
+        /// @warning    definition 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
+        /// @note       definition 与 tableOptions 会做 DDL 片段安全检查；片段无需以分号结尾
+        DbResult Create(const std::string& table, const std::string& definition, const std::string& tableOptions);
+
+        /// @brief      使用 SELECT 结果创建表（CREATE TABLE ... AS SELECT）
+        /// @param[in]  table     新表名
+        /// @param[in]  selectSql 查询 SQL 片段，如 "SELECT * FROM users"
+        /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
+        /// @warning    selectSql 会原样拼接到 SQL，必须来自可信代码
+        /// @note       selectSql 须为单条 SELECT/WITH 查询；SQLite 的 CTAS 不支持表级选项
+        DbResult CreateAs(const std::string& table, const std::string& selectSql);
+
         /// @brief      最近一次语句影响的行数
         long long Changes() const noexcept;
 

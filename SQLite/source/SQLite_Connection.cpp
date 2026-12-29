@@ -415,4 +415,48 @@ namespace Sql::SQLite
         }
         return true;
     }
+
+    /// @brief 创建表并追加 SQLite 表级选项
+    DbResult Connection::Create(const std::string& table, const std::string& definition,
+                                const std::string& tableOptions)
+    {
+        if (!ValidateIdentifier(table) || !ValidateDDLFragment(definition) ||
+            !ValidateDDLFragment(tableOptions, true))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(24 + table.size() + definition.size() + tableOptions.size());
+        sql += "create table ";
+        sql += table;
+        sql += " (";
+        sql += definition;
+        sql += ")";
+        if (!tableOptions.empty())
+        {
+            sql += " ";
+            sql += tableOptions;
+        }
+        sql += ";";
+        return ExecuteDDL(sql);
+    }
+
+    /// @brief 使用 SELECT 结果创建表（CREATE TABLE ... AS SELECT）
+    DbResult Connection::CreateAs(const std::string& table, const std::string& selectSql)
+    {
+        if (!ValidateIdentifier(table) || !ValidateSelectSql(selectSql))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(32 + table.size() + selectSql.size());
+        sql += "create table ";
+        sql += table;
+        sql += " as ";
+        sql += selectSql;
+        sql += ";";
+        return ExecuteDDL(sql);
+    }
 } // namespace Sql::SQLite
