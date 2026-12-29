@@ -40,6 +40,36 @@ int main()
         return Fail("query on closed connection should fail");
     }
 
+    if (conn.Create("bad;table", "id INT", "ON [PRIMARY]") != Sql::DbResult::InvalidParam ||
+        conn.Create("t", "", "ON [PRIMARY]") != Sql::DbResult::InvalidParam ||
+        conn.Create("t", "id INT", "ON [PRIMARY]; DROP TABLE t") != Sql::DbResult::InvalidParam ||
+        conn.Create("t", "id INT", std::string("ON [PRIMARY]") + '\0') != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("bad;table", "SELECT 1") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("copy", "") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("copy", "DELETE FROM t") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("copy", "WITH cte AS (SELECT 1 AS v) SELECT v FROM cte") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("copy", "SELECT 1", "ON [PRIMARY]; DROP TABLE t") != Sql::DbResult::InvalidParam ||
+        conn.CreateAs("copy", "SELECT 1", std::string("ON [PRIMARY]") + '\0') !=
+            Sql::DbResult::InvalidParam)
+    {
+        return Fail("SQL Server DDL extensions accepted invalid parameters");
+    }
+    if (conn.Create("t", "id INT", "ON [PRIMARY]") != Sql::DbResult::NotConnected ||
+        conn.Create("t", "id INT") != Sql::DbResult::NotConnected ||
+        conn.CreateAs("copy", "SELECT 1") != Sql::DbResult::NotConnected ||
+        conn.CreateAs("copy", "SELECT 1", "ON [PRIMARY]") != Sql::DbResult::NotConnected)
+    {
+        return Fail("SQL Server DDL extensions should report NotConnected");
+    }
+    conn.SetDDLEnabled(false);
+    if (conn.Create("t", "id INT", "ON [PRIMARY]") != Sql::DbResult::Disabled ||
+        conn.CreateAs("copy", "SELECT 1") != Sql::DbResult::Disabled)
+    {
+        conn.SetDDLEnabled(true);
+        return Fail("SQL Server DDL extensions should respect SetDDLEnabled(false)");
+    }
+    conn.SetDDLEnabled(true);
+
     // 可选真实 SQL Server 实测：设置 DBPOOL_SQLSERVER_LIVE=1 后使用 Windows 集成认证连接。
     // 默认使用本机共享内存 lpc:localhost；可设置 DBPOOL_SQLSERVER_SERVER 覆盖服务器。
     const char* live = std::getenv("DBPOOL_SQLSERVER_LIVE");

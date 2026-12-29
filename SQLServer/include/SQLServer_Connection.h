@@ -70,6 +70,32 @@ namespace Sql::SQLServer
         /// @brief      执行不返回结果集的 SQL
         bool QueryNoReturn(const std::string& sql) override;
 
+        // === SQL Server 专属 DDL 扩展 ===
+
+        /// @brief      保留基类的 Create(table, definition)
+        using Sql::Connection::Create;
+
+        /// @brief      创建表并追加 SQL Server 表级选项
+        /// @param[in]  table        表名，可带 schema 前缀，如 "dbo.users"
+        /// @param[in]  definition   列定义与约束，如 "id INT PRIMARY KEY, name NVARCHAR(64) NOT NULL"
+        /// @param[in]  tableOptions 表级选项，如 "ON [PRIMARY]"、"TEXTIMAGE_ON [PRIMARY]"、
+        ///                          "WITH (DATA_COMPRESSION = PAGE)"；可为空
+        /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
+        /// @warning    definition 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
+        /// @note       definition 与 tableOptions 会做 DDL 片段安全检查；片段无需以分号结尾
+        DbResult Create(const std::string& table, const std::string& definition, const std::string& tableOptions);
+
+        /// @brief      使用 SELECT 结果创建表（SQL Server 的 SELECT ... INTO 语法）
+        /// @param[in]  table        新表名，可带 schema 前缀
+        /// @param[in]  selectSql    查询 SQL 片段，如 "SELECT * FROM users"
+        /// @param[in]  tableOptions 追加在目标表后的 SELECT INTO 选项，如 "ON [PRIMARY]"；可为空
+        /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
+        /// @warning    selectSql 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
+        /// @note       selectSql 须为可嵌入派生表的单条 SELECT 查询（不支持前导 WITH），且须满足 SQL Server
+        ///             派生表语法（如普通 ORDER BY 需要配合 TOP/OFFSET）；selectSql 与 tableOptions 会做安全检查
+        DbResult CreateAs(const std::string& table, const std::string& selectSql,
+                          const std::string& tableOptions = std::string());
+
         /// @brief      关闭 ODBC 连接并释放句柄（可重复调用）
         void DisConnect();
 

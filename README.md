@@ -528,6 +528,26 @@ conn.DropSchema("analytics", true);
 并保持相同的返回码和表结构刷新行为。`IF NOT EXISTS`、内嵌 schema_element 等完整语法可通过 `ExecuteDDL()` 执行
 （同样遵循单条语句和禁止 SQL 注释的检查）。
 
+SQL Server 适配组件提供 `Create(table, definition, tableOptions)` 和
+`CreateAs(table, selectSql, tableOptions = "")`：
+
+```cpp
+conn.Create("dbo.users", "id INT PRIMARY KEY, name NVARCHAR(64) NOT NULL", "ON [PRIMARY]");
+
+conn.CreateAs("dbo.users_backup", "SELECT id, name FROM dbo.users", "ON [PRIMARY]");
+// select * into dbo.users_backup ON [PRIMARY]
+// from (SELECT id, name FROM dbo.users) as [__dbpool_ctas];
+```
+
+`Create` 的 `tableOptions` 可追加 `ON <filegroup>`、`TEXTIMAGE_ON <filegroup>`、`FILESTREAM_ON <filegroup>`、
+`WITH (...)` 等 SQL Server 表级选项。SQL Server 没有 `CREATE TABLE ... AS SELECT` 语法，`CreateAs` 使用
+`SELECT ... INTO` 实现；其 `tableOptions` 仅支持 `SELECT ... INTO` 的目标表选项，如 `ON <filegroup>`。
+`selectSql` 会被包装为派生表，因此须为可嵌入派生表的单条 `SELECT` 查询，不支持前导 `WITH`，普通 `ORDER BY`
+也需配合 `TOP` / `OFFSET` 等条件；更复杂的 `SELECT ... INTO` 可直接使用 `ExecuteDDL(sql)`。
+
+这两个接口会分别对 `definition`、`tableOptions` 和 `selectSql` 做 DDL 片段或 SELECT 安全检查，复用
+`ExecuteDDL()` 的开关、返回码和表结构刷新行为；拼接片段必须来自可信代码。
+
 DDL 安全检查方法也可单独调用：
 
 - `Sql::Connection::ValidateDDLFragment(fragment, allowEmpty = false)`：检查列定义、表选项、ALTER 动作等片段。

@@ -578,4 +578,62 @@ namespace Sql::SQLServer
                std::to_string(limit) + " rows only";
     }
 
+    /// @brief 创建表并追加 SQL Server 表级选项
+    DbResult Connection::Create(const std::string& table, const std::string& definition,
+                                const std::string& tableOptions)
+    {
+        if (!ValidateIdentifier(table) || !ValidateDDLFragment(definition) ||
+            !ValidateDDLFragment(tableOptions, true))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(24 + table.size() + definition.size() + tableOptions.size());
+        sql += "create table ";
+        sql += table;
+        sql += " (";
+        sql += definition;
+        sql += ")";
+        if (!tableOptions.empty())
+        {
+            sql += " ";
+            sql += tableOptions;
+        }
+        sql += ";";
+        return ExecuteDDL(sql);
+    }
+
+    /// @brief 使用 SELECT 结果创建表（SELECT ... INTO）
+    DbResult Connection::CreateAs(const std::string& table, const std::string& selectSql,
+                                  const std::string& tableOptions)
+    {
+        if (!ValidateIdentifier(table) || !ValidateSelectSql(selectSql) ||
+            !ValidateDDLFragment(tableOptions, true))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        // SQL Server 的 SELECT INTO 等价于其他数据库的 CTAS；派生表不支持以 WITH 开头的查询
+        const std::size_t first = selectSql.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos || (selectSql[first] != 's' && selectSql[first] != 'S'))
+        {
+            return DbResult::InvalidParam;
+        }
+
+        std::string sql;
+        sql.reserve(64 + table.size() + selectSql.size() + tableOptions.size());
+        sql += "select * into ";
+        sql += table;
+        if (!tableOptions.empty())
+        {
+            sql += " ";
+            sql += tableOptions;
+        }
+        sql += " from (";
+        sql += selectSql;
+        sql += ") as [__dbpool_ctas];";
+        return ExecuteDDL(sql);
+    }
+
 } // namespace Sql::SQLServer
