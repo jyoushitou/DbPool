@@ -18,6 +18,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "Connection.h"
 #include "DbPoolConfig.h"
@@ -34,7 +35,8 @@ namespace Sql
     ///              后台监控线程按 idleTimeoutSeconds 回收临时空闲连接，并清理已失效的借出记录。
     ///              池内队列与借出记录由 mutex_ 保护；可通过 Connection::AsShared<T>() 获取子类共享指针。
     /// @warning     连接对象本身非线程安全，同一条连接同一时刻只能由一个线程使用
-    /// @warning     数据库客户端驱动/运行库的生命周期必须覆盖连接池的使用期；析构期间不得并发使用借出连接
+    /// @warning     数据库客户端驱动/运行库的生命周期必须覆盖连接池的使用期；
+    ///              shutdown() 或析构关闭借出连接期间不得并发使用这些连接
     class DbPool
     {
     public:
@@ -89,7 +91,8 @@ namespace Sql
         /// @brief      获取一条连接
         /// @return     连接对象；没有空闲连接且已达上限或创建失败时返回空指针
         /// @note       优先复用空闲连接；借出期间连接由调用方通过 shared_ptr 持有，连接池只保留 weak_ptr；
-        ///             归还为空闲后由连接池重新强持有。没有空闲连接且未达 maxSize 时会创建临时连接
+        ///             归还为空闲后由连接池重新强持有。没有空闲连接且未达 maxSize 时会创建临时连接；
+        ///             未初始化或已 shutdown 时返回空指针
         std::shared_ptr<Connection> GetConnection();
 
         /// @brief      归还一条借出的连接
@@ -100,7 +103,7 @@ namespace Sql
 
         /// @brief      等待获取连接
         /// @param[in]  cb 等待回调；有空闲连接时立即在当前线程调用，否则排队等待后续归还
-        /// @return     true 已入队或已立即交付；false 回调无效或等待队列已满
+        /// @return     true 已入队或已立即交付；false 回调无效、连接池未运行或等待队列已满
         /// @note       回调参数是连接池借出的 shared_ptr，回调取得后负责在不再使用时调用 ReConnection() 归还；
         ///             可在回调内把连接转交给其他线程或任务，但必须保证归还在对象生命周期内完成
         bool WaitForConnection(WaitCallback cb);
@@ -115,9 +118,10 @@ namespace Sql
         void StopMonitor();
 
         /// @brief      关闭连接池
-        /// @return     true 所有连接已归还并关闭；false 仍有借出的连接未归还
-        /// @note       停止并等待监控线程退出，释放空闲连接，清空等待队列；借出连接未归还时返回 false。
-        ///             连接池对象析构时还会主动调用 Connection::Close() 关闭仍存活的借出连接
+        /// @return     true 没有未归还的借出连接；false 关闭时仍有调用方持有借出连接
+        /// @note       停止并等待监控线程退出，释放空闲连接，清空等待队列，并调用 Connection::Close() 关闭
+        ///             仍存活的借出连接。关闭后这些连接立即失效，即使返回 false 也不能继续使用；对象内存在调用方
+        ///             释放最后一个 shared_ptr 后回收。关闭后必须重新 init 才能再次借出连接
         bool shutdown();
 
     private:
@@ -143,6 +147,11 @@ namespace Sql
 
         /// @brief 清理已失效的借出连接记录（调用方须持有 mutex_）
         void PurgeExpiredConnectionsLocked();
+
+        /// @brief 收集空闲连接和仍存活的借出连接，并清空对应容器（调用方须持有 mutex_）
+        /// @param[out] hadBorrowed 是否存在仍被调用方持有的借出连接
+        /// @return     等待在锁外关闭的连接列表
+        std::vector<std::shared_ptr<Connection>> TakeConnectionsLocked(bool& hadBorrowed);
 
         DbPoolConfig poolConfig_;                                                      ///< 连接池配置
         std::any connectionConfig_;                                                    ///< 完整后端连接配置副本

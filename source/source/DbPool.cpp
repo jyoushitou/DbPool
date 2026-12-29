@@ -36,23 +36,8 @@ namespace Sql
         std::vector<std::shared_ptr<Connection>> closing;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            closing.reserve(idleQueue_.size() + leasedConnections_.size());
-            while (!idleQueue_.empty())
-            {
-                if (idleQueue_.front())
-                {
-                    closing.push_back(idleQueue_.front());
-                }
-                idleQueue_.pop();
-            }
-            for (auto& entry : leasedConnections_)
-            {
-                if (std::shared_ptr<Connection> conn = entry.second.lock())
-                {
-                    closing.push_back(std::move(conn));
-                }
-            }
-            leasedConnections_.clear();
+            bool hadBorrowed = false;
+            closing = TakeConnectionsLocked(hadBorrowed);
             while (!waitQueue_.empty())
             {
                 waitQueue_.pop();
@@ -144,6 +129,10 @@ namespace Sql
     std::shared_ptr<Connection> DbPool::GetConnection()
     {
         std::unique_lock<std::mutex> lock(mutex_);
+        if (!connectionCreator_)
+        {
+            return nullptr;
+        }
         // 释放已过期连接的计数名额
         PurgeExpiredConnectionsLocked();
 
@@ -185,6 +174,35 @@ namespace Sql
                 ++it;
             }
         }
+    }
+
+    /// @brief 收集待关闭连接并清空空闲、借出容器（调用方必须持有 mutex_）
+    std::vector<std::shared_ptr<Connection>> DbPool::TakeConnectionsLocked(bool& hadBorrowed)
+    {
+        hadBorrowed = false;
+        PurgeExpiredConnectionsLocked();
+
+        std::vector<std::shared_ptr<Connection>> closing;
+        closing.reserve(idleQueue_.size() + leasedConnections_.size());
+        while (!idleQueue_.empty())
+        {
+            if (idleQueue_.front())
+            {
+                closing.push_back(std::move(idleQueue_.front()));
+            }
+            idleQueue_.pop();
+        }
+
+        for (auto& entry : leasedConnections_)
+        {
+            if (std::shared_ptr<Connection> conn = entry.second.lock())
+            {
+                closing.push_back(std::move(conn));
+                hadBorrowed = true;
+            }
+        }
+        leasedConnections_.clear();
+        return closing;
     }
 
     /// @brief 校验借出记录、检查连接可用性，并归还到空闲队列或交给等待者
@@ -272,6 +290,10 @@ namespace Sql
         std::shared_ptr<Connection> conn;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (!connectionCreator_)
+            {
+                return false;
+            }
             // 清理因调用方放弃借出连接而产生的失效记录
             PurgeExpiredConnectionsLocked();
 
@@ -317,7 +339,7 @@ namespace Sql
         monitorCv_.notify_all();
     }
 
-    /// @brief 停止监控并释放空闲连接；存在借出连接时返回 false
+    /// @brief 停止监控并关闭全部连接；关闭时仍被借出的连接也会被强制关闭并失效
     bool DbPool::shutdown()
     {
         StopMonitor();
@@ -326,23 +348,31 @@ namespace Sql
             monitorThread_.join();
         }
 
-        // 监控线程已退出，此时可以安全释放全部空闲连接
-        std::lock_guard<std::mutex> lock(mutex_);
-        while (!idleQueue_.empty())
+        std::vector<std::shared_ptr<Connection>> closing;
+        bool hadBorrowed = false;
         {
-            idleQueue_.pop();
+            // 监控线程已退出；在锁内收集空闲与借出连接，清空容器并停止后续借出
+            std::lock_guard<std::mutex> lock(mutex_);
+            closing = TakeConnectionsLocked(hadBorrowed);
+            while (!waitQueue_.empty())
+            {
+                waitQueue_.pop();
+            }
+            connectionCreator_ = nullptr;
         }
 
-        while (!waitQueue_.empty())
+        // 在锁外关闭底层数据库句柄；借出连接对象由调用方持有的 shared_ptr 维持生命周期
+        for (const std::shared_ptr<Connection>& conn : closing)
         {
-            waitQueue_.pop();
+            if (conn)
+            {
+                conn->Close();
+            }
         }
 
-        // 调用方已释放但未 ReConnection 的借出记录不算活跃借出
-        PurgeExpiredConnectionsLocked();
-        if (!leasedConnections_.empty())
+        if (hadBorrowed)
         {
-            Utils::Out::Release::outErr("关闭连接池时仍有连接未归还");
+            Utils::Out::Release::outErr("关闭连接池时仍有借出连接未归还，相关连接已强制关闭并失效");
             return false;
         }
 

@@ -247,7 +247,7 @@ int main()
         conn.SetForcePaginationEnabled(false);
     }
 
-    // 2) 通用连接池：未 init 时等待队列可用，shutdown 可安全清理
+    // 2) 通用连接池：未 init 时拒绝等待，shutdown 可安全清理
     Sql::DbPool& pool = Sql::DbPool::Instance();
     if (pool.WaitQueueSize() != 0)
     {
@@ -255,13 +255,13 @@ int main()
     }
 
     const bool accepted = pool.WaitForConnection([](std::shared_ptr<Sql::Connection>) {});
-    if (!accepted)
+    if (accepted)
     {
-        return Fail("WaitForConnection() rejected an empty queue request");
+        return Fail("WaitForConnection() should reject an inactive pool");
     }
-    if (pool.WaitQueueSize() != 1)
+    if (pool.WaitQueueSize() != 0)
     {
-        return Fail("WaitQueueSize() did not reflect the queued callback");
+        return Fail("WaitQueueSize() should remain empty for an inactive pool");
     }
     if (!pool.shutdown())
     {

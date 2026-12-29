@@ -322,6 +322,47 @@ int main()
         return Fail("DbPool second shutdown() failed");
     }
 
+    if (!pool.init<Sql::SQLite::Connection>(config, sqliteConfig))
+    {
+        return Fail("DbPool::init() before shutdown invalidation test failed");
+    }
+    std::shared_ptr<Sql::Connection> activeBorrowed = pool.GetConnection();
+    if (!activeBorrowed)
+    {
+        pool.shutdown();
+        return Fail("DbPool did not lend a connection for shutdown invalidation test");
+    }
+    std::weak_ptr<Sql::Connection> activeBorrowedWatch = activeBorrowed;
+    if (pool.shutdown())
+    {
+        return Fail("shutdown() should report a connection that is still borrowed");
+    }
+    if (activeBorrowed->IsConnected() || activeBorrowed->Ping())
+    {
+        return Fail("shutdown() did not invalidate the borrowed connection");
+    }
+    if (activeBorrowedWatch.expired())
+    {
+        return Fail("shutdown() released the caller-owned shared_ptr unexpectedly");
+    }
+    if (pool.GetConnection() != nullptr)
+    {
+        return Fail("shutdown() still allowed borrowing connections");
+    }
+    if (pool.WaitForConnection([](std::shared_ptr<Sql::Connection>) {}))
+    {
+        return Fail("shutdown() still accepted connection waiters");
+    }
+    activeBorrowed.reset();
+    if (!activeBorrowedWatch.expired())
+    {
+        return Fail("invalidated borrowed connection did not expire with its last shared_ptr");
+    }
+    if (!pool.shutdown())
+    {
+        return Fail("shutdown() after releasing invalidated connection failed");
+    }
+
     std::printf("dbpool generic pool smoke test passed\n");
     return 0;
 }

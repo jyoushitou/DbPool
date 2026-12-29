@@ -573,10 +573,10 @@ if (pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig))
 再次刷新该时间。`SetUpdateLastTime()` 是 `Connection` 的 protected 接口，连接池通过友元关系在归还空闲连接时刷新；
 外部统一通过公开的 `GetIdleSeconds()` 读取连接空闲秒数。
 
-连接池析构时会先调用 `Close()` 关闭空闲连接、以及 `leasedConnections_` 中仍能锁定成功的借出连接，再释放空闲队列
-和弱引用记录。借出连接的对象内存仍由调用方持有的 `shared_ptr` 管理，最后一个 `shared_ptr` 释放后才真正销毁；
-此时连接已经失效，不能继续使用。析构过程中不得有其他线程同时访问这些连接。注意，显式 `shutdown()` 仍按原语义
-要求先归还全部借出连接，否则返回 `false`；主动关闭借出连接发生在连接池对象析构时。
+`shutdown()` 和连接池析构都会调用 `Close()` 关闭空闲连接，以及仍能锁定成功的借出连接，再释放空闲队列和弱引用记录。
+借出连接的对象内存仍由调用方持有的 `shared_ptr` 管理，最后一个 `shared_ptr` 释放后才真正销毁；关闭后连接立即失效，
+不能继续使用。`shutdown()` 返回 `false` 只表示关闭时仍有调用方持有借出连接，并不表示连接仍在运行；释放持有的
+`shared_ptr` 后可再次调用 `shutdown()`。关闭过程中不得有其他线程同时访问这些连接；关闭后必须重新 `init` 才能再次借出。
 
 连接对象提供向下转换模板 `AsShared<T>()`，用于从 `Sql::Connection` 取得具体后端的 `shared_ptr`：
 
