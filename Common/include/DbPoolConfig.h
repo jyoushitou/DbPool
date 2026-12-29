@@ -11,6 +11,20 @@
 
 namespace Sql
 {
+    /// @brief 连接池操作返回结果
+    enum class DbPoolResult : int
+    {
+        Success = 0,            ///< 操作成功
+        Failed = 1,             ///< 连接创建、初始化或重建失败
+        InvalidParam = 2,       ///< 参数非法
+        AlreadyInitialized = 3, ///< 连接池已经初始化
+        NotInitialized = 4,     ///< 连接池未初始化或已经关闭
+        WaitQueueFull = 5,      ///< 等待队列已满
+        ClosedWithBorrowed = 6, ///< shutdown 已完成，但关闭时仍有调用方持有借出连接
+        NotLeased = 7,          ///< 归还的连接不在当前借出记录中
+        Rebuilt = 8             ///< 归还时 Ping 失败，已重建并归还替代连接
+    };
+
     /// @brief 数据库连接公共配置（地址、端口、账号、密码、数据库名和建连超时），各数据库 Config 可继承
     struct ConnectionConfig
     {

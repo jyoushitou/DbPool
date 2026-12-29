@@ -51,27 +51,28 @@ namespace Sql
     }
 
     /// @brief 校验配置并预创建连接，成功后保存连接池配置、后端配置副本和创建函数，并启动监控线程
-    bool DbPool::initImpl(const DbPoolConfig& poolConfig, std::any connectionConfig, ConnectionCreator creator)
+    DbPoolResult DbPool::initImpl(const DbPoolConfig& poolConfig, std::any connectionConfig,
+                                  ConnectionCreator creator)
     {
         // 模板 init 一定会传入连接创建函数，这里防御空函数调用
         if (!creator)
         {
             Utils::Out::Release::outErr("连接池初始化失败：连接创建函数为空");
-            return false;
+            return DbPoolResult::InvalidParam;
         }
 
         if (poolConfig.initSize < 0 || poolConfig.maxSize <= 0 ||
             poolConfig.initSize > poolConfig.maxSize || poolConfig.idleTimeoutSeconds < 0)
         {
             Utils::Out::Release::outErr("连接池配置非法：initSize/maxSize/idleTimeoutSeconds");
-            return false;
+            return DbPoolResult::InvalidParam;
         }
 
         // shutdown 会 join 监控线程；线程仍可 join 说明连接池正在使用中
         if (monitorThread_.joinable())
         {
             Utils::Out::Release::outErr("连接池已经初始化，请先调用 shutdown()");
-            return false;
+            return DbPoolResult::AlreadyInitialized;
         }
 
         {
@@ -81,7 +82,7 @@ namespace Sql
             if (!idleQueue_.empty() || !leasedConnections_.empty())
             {
                 Utils::Out::Release::outErr("连接池仍有连接未释放，无法重新初始化");
-                return false;
+                return DbPoolResult::AlreadyInitialized;
             }
         }
 
@@ -101,7 +102,7 @@ namespace Sql
             if (!conn)
             {
                 Utils::Out::Release::outErr("连接池初始化失败");
-                return false;
+                return DbPoolResult::Failed;
             }
 
             created.push_back(std::move(conn));
@@ -122,7 +123,7 @@ namespace Sql
 
         monitorThread_ = std::thread(&DbPool::MonitorLoop, this);
         Utils::Out::Release::outMsg("连接池初始化完成，预创建连接数：" + std::to_string(poolConfig.initSize));
-        return true;
+        return DbPoolResult::Success;
     }
 
     /// @brief 取出空闲连接或创建临时连接，并将连接登记为 weak_ptr 借出记录
@@ -206,24 +207,29 @@ namespace Sql
     }
 
     /// @brief 校验借出记录、检查连接可用性，并归还到空闲队列或交给等待者
-    void DbPool::ReConnection(std::shared_ptr<Connection> conn)
+    DbPoolResult DbPool::ReConnection(std::shared_ptr<Connection> conn)
     {
         if (!conn)
-        // 只允许归还本池当前借出的连接，防止把其他连接错误放入空闲队列
         {
             Utils::Out::Release::outErr("归还了空连接");
-            return;
+            return DbPoolResult::InvalidParam;
         }
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (!connectionCreator_)
+            {
+                Utils::Out::Release::outErr("连接池未初始化或已关闭，无法归还连接");
+                return DbPoolResult::NotInitialized;
+            }
             if (leasedConnections_.find(conn.get()) == leasedConnections_.end())
             {
                 Utils::Out::Release::outErr("归还了不属于当前借出记录的连接");
-                return;
+                return DbPoolResult::NotLeased;
             }
         }
 
+        DbPoolResult result = DbPoolResult::Success;
         // Ping 在锁外执行，避免网络/驱动检查阻塞连接池其他操作
         if (!conn->Ping())
         {
@@ -233,18 +239,23 @@ namespace Sql
             // 移除旧连接记录并用同一套类型和配置重建替代连接
             {
                 std::lock_guard<std::mutex> lock(mutex_);
+                if (!connectionCreator_)
+                {
+                    Utils::Out::Release::outErr("连接池已关闭，无法重建借出连接");
+                    return DbPoolResult::NotInitialized;
+                }
                 leasedConnections_.erase(conn.get());
                 conn.reset();
 
-                std::shared_ptr<Connection> replacement =
-                    connectionCreator_ ? connectionCreator_(tempConnect, connectionConfig_) : nullptr;
+                std::shared_ptr<Connection> replacement = connectionCreator_(tempConnect, connectionConfig_);
                 if (!replacement)
                 {
                     Utils::Out::Release::outErr("归还的连接重连失败");
-                    return;
+                    return DbPoolResult::Failed;
                 }
                 leasedConnections_.insert_or_assign(replacement.get(), std::weak_ptr<Connection>(replacement));
                 conn = std::move(replacement);
+                result = DbPoolResult::Rebuilt;
             }
         }
 
@@ -252,11 +263,16 @@ namespace Sql
         WaitCallback cb;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (!connectionCreator_)
+            {
+                Utils::Out::Release::outErr("连接池已关闭，无法完成连接归还");
+                return DbPoolResult::NotInitialized;
+            }
             const auto it = leasedConnections_.find(conn.get());
             if (it == leasedConnections_.end())
             {
                 Utils::Out::Release::outErr("归还连接时借出记录已失效");
-                return;
+                return DbPoolResult::NotLeased;
             }
             if (!waitQueue_.empty())
             {
@@ -269,7 +285,7 @@ namespace Sql
                 conn->SetUpdateLastTime();
                 leasedConnections_.erase(it);
                 idleQueue_.push(std::move(conn));
-                return;
+                return result;
             }
         }
 
@@ -277,14 +293,15 @@ namespace Sql
         {
             cb(std::move(conn)); // 借出记录转移给等待回调，回调返回后由回调负责归还
         }
+        return result;
     }
 
     /// @brief 有空闲连接时立即交付，否则将回调放入等待队列
-    bool DbPool::WaitForConnection(WaitCallback cb)
+    DbPoolResult DbPool::WaitForConnection(WaitCallback cb)
     {
         if (!cb)
         {
-            return false;
+            return DbPoolResult::InvalidParam;
         }
 
         std::shared_ptr<Connection> conn;
@@ -292,7 +309,7 @@ namespace Sql
             std::lock_guard<std::mutex> lock(mutex_);
             if (!connectionCreator_)
             {
-                return false;
+                return DbPoolResult::NotInitialized;
             }
             // 清理因调用方放弃借出连接而产生的失效记录
             PurgeExpiredConnectionsLocked();
@@ -308,18 +325,18 @@ namespace Sql
                 if (waitQueue_.size() >= poolConfig_.waitQueueMax)
                 {
                     Utils::Out::Release::outMsg("等待队列已满，拒绝等待");
-                    return false;
+                    return DbPoolResult::WaitQueueFull;
                 }
 
                 // 当前无空闲连接，仅排队回调，等待后续 ReConnection 唤醒
                 waitQueue_.push(std::move(cb));
-                return true;
+                return DbPoolResult::Success;
             }
         }
 
         // 回调在锁外执行，由回调负责最终归还这个 shared_ptr
         cb(std::move(conn));
-        return true;
+        return DbPoolResult::Success;
     }
 
     /// @brief 读取当前等待队列长度
@@ -340,7 +357,7 @@ namespace Sql
     }
 
     /// @brief 停止监控并关闭全部连接；关闭时仍被借出的连接也会被强制关闭并失效
-    bool DbPool::shutdown()
+    DbPoolResult DbPool::shutdown()
     {
         StopMonitor();
         if (monitorThread_.joinable())
@@ -373,11 +390,11 @@ namespace Sql
         if (hadBorrowed)
         {
             Utils::Out::Release::outErr("关闭连接池时仍有借出连接未归还，相关连接已强制关闭并失效");
-            return false;
+            return DbPoolResult::ClosedWithBorrowed;
         }
 
         Utils::Out::Release::outMsg("连接池已关闭");
-        return true;
+        return DbPoolResult::Success;
     }
 
     /// @brief 周期巡检空闲队列并回收超时临时连接，同时清理失效借出记录

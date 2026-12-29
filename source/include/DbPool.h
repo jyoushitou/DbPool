@@ -61,13 +61,14 @@ namespace Sql
         /// @tparam     TConfig     后端连接配置类型，由 connectionConfig 自动推导
         /// @param[in]  poolConfig       连接池配置
         /// @param[in]  connectionConfig 后端连接配置
-        /// @return     true 初始化成功；false 配置非法、仍有连接未释放或预创建连接失败
+        /// @return     Success 初始化成功；InvalidParam 配置非法；AlreadyInitialized 连接池已经初始化；
+        ///             Failed 预创建连接失败
         /// @warning    TConnection 必须是完整类型，调用方需要包含对应适配组件的头文件；
         ///             TConfig 必须可拷贝构造，connectionConfig 会被复制并用 std::any 保存在连接池中
         /// @note       初始化时使用 std::make_shared<TConnection>(false) 创建 initSize 条常驻连接并调用
         ///             Connect(connectionConfig)；临时连接和 Ping 失败后的重建也使用同一份配置副本
         template <typename TConnection, typename TConfig>
-        bool init(const DbPoolConfig& poolConfig, const TConfig& connectionConfig)
+        DbPoolResult init(const DbPoolConfig& poolConfig, const TConfig& connectionConfig)
         {
             static_assert(std::is_base_of<Connection, TConnection>::value,
                           "TConnection must derive from Sql::Connection");
@@ -97,16 +98,19 @@ namespace Sql
 
         /// @brief      归还一条借出的连接
         /// @param[in]  conn 当前借出的连接；归还后不得继续通过该指针访问连接
+        /// @return     Success 正常归还；Rebuilt Ping 失败后已重建替代连接；InvalidParam 连接为空；
+        ///             NotInitialized 连接池未运行或已关闭；NotLeased 不在当前借出记录；Failed 重建失败
         /// @note       连接必须来自本连接池且处于借出状态。Ping 失败时会移除旧连接并创建替代连接；
         ///             有其他等待者时直接把 shared_ptr 交给队首回调，否则放回空闲队列并刷新空闲计时
-        void ReConnection(std::shared_ptr<Connection> conn);
+        DbPoolResult ReConnection(std::shared_ptr<Connection> conn);
 
         /// @brief      等待获取连接
         /// @param[in]  cb 等待回调；有空闲连接时立即在当前线程调用，否则排队等待后续归还
-        /// @return     true 已入队或已立即交付；false 回调无效、连接池未运行或等待队列已满
+        /// @return     Success 已入队或已立即交付；InvalidParam 回调无效；NotInitialized 连接池未运行或已关闭；
+        ///             WaitQueueFull 等待队列已满
         /// @note       回调参数是连接池借出的 shared_ptr，回调取得后负责在不再使用时调用 ReConnection() 归还；
         ///             可在回调内把连接转交给其他线程或任务，但必须保证归还在对象生命周期内完成
-        bool WaitForConnection(WaitCallback cb);
+        DbPoolResult WaitForConnection(WaitCallback cb);
 
         /// @brief      获取当前等待队列长度
         /// @return     正在等待连接的请求数
@@ -118,11 +122,11 @@ namespace Sql
         void StopMonitor();
 
         /// @brief      关闭连接池
-        /// @return     true 没有未归还的借出连接；false 关闭时仍有调用方持有借出连接
+        /// @return     Success 没有未归还的借出连接；ClosedWithBorrowed 关闭时仍有调用方持有借出连接
         /// @note       停止并等待监控线程退出，释放空闲连接，清空等待队列，并调用 Connection::Close() 关闭
         ///             仍存活的借出连接。关闭后这些连接立即失效，即使返回 false 也不能继续使用；对象内存在调用方
         ///             释放最后一个 shared_ptr 后回收。关闭后必须重新 init 才能再次借出连接
-        bool shutdown();
+        DbPoolResult shutdown();
 
     private:
         /// @brief 禁止外部构造单例
@@ -139,8 +143,9 @@ namespace Sql
         /// @param[in]  poolConfig       连接池配置
         /// @param[in]  connectionConfig 完整后端连接配置副本
         /// @param[in]  creator          按连接类型创建连接的内部函数
-        /// @return     true 初始化成功；false 参数非法、仍有连接未释放或预创建连接失败
-        bool initImpl(const DbPoolConfig& poolConfig, std::any connectionConfig, ConnectionCreator creator);
+        /// @return     Success 初始化成功；InvalidParam 参数非法；AlreadyInitialized 已经初始化；
+        ///             Failed 预创建连接失败
+        DbPoolResult initImpl(const DbPoolConfig& poolConfig, std::any connectionConfig, ConnectionCreator creator);
 
         /// @brief 监控线程主循环：定时回收空闲超时的临时连接并清理失效借出记录
         void MonitorLoop();

@@ -111,7 +111,7 @@ int main(int argc, char** argv)
 
     // 通用连接池按连接类型与配置自行创建 MySQL 连接
     Sql::DbPool& pool = Sql::DbPool::Instance();
-    if (!pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig))
+    if (pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig) != Sql::DbPoolResult::Success)
     {
         std::fprintf(stderr, "连接池初始化失败：请检查地址、账号、密码与数据库名\n");
         return 1;

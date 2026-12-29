@@ -186,7 +186,7 @@ cmake --install build --config Release --prefix D:/sdk/dbpool
 
 | 组件名 | CMake 目标 | 内容 | 额外依赖 |
 | ------ | ---------- | ---- | -------- |
-| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `ConnectionConfig` / `QueryResult` / `QueryTable` / `DbPoolConfig` | 仅 Utils、Threads |
+| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `ConnectionConfig` / `QueryResult` / `QueryTable` / `DbPoolConfig` / `DbPoolResult` | 仅 Utils、Threads |
 | `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 | MySQL 客户端 |
 | `dbpool-sqlite` | `dbpool::sqlite` | SQLite 单连接 | sqlite3 |
 | `dbpool-postgresql` | `dbpool::postgresql` | PostgreSQL 单连接 | libpq |
@@ -298,7 +298,7 @@ if (sqlServer.Connect(sqlServerConfig))
 - `QueryTable.h`：`QueryDefaultValueType`、`QueryDefaultValue`、`QueryColumnConstraint`、`QueryTable` 与
   `QueryTableMap`。
 - `QueryResult.h`：`QueryRow`、`QueryData` 与 `QueryResult`。
-- `DbPoolConfig.h`：`ConnectionConfig` 与 `DbPoolConfig`。
+- `DbPoolConfig.h`：`ConnectionConfig`、`DbPoolConfig` 与 `DbPoolResult`。
 - `Connection.h`：通用连接基类 `Connection`。
 
 `QueryResult` 包含 `ok`（是否成功）、`status`（`Sql::QueryStatus` 状态码）、`error`（失败原因）、
@@ -537,7 +537,7 @@ poolConfig.idleTimeoutSeconds = 60;
 poolConfig.waitQueueMax = 100;
 
 Sql::DbPool& pool = Sql::DbPool::Instance();
-if (pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig))
+if (pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig) == Sql::DbPoolResult::Success)
 {
     std::shared_ptr<Sql::Connection> conn = pool.GetConnection();
     if (conn != nullptr)
@@ -555,6 +555,20 @@ if (pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig))
 连接池配置与完整连接配置的副本：`DbPoolConfig` 直接作为池成员保存，后端 `TConfig` 使用 `std::any` 类型擦除保存，
 保留 MySQL / PostgreSQL / SQL Server 的派生配置字段以及 SQLite 的路径配置；后续临时扩容和 Ping 失败重建均使用
 这份已保存的配置副本。
+
+`init`、`ReConnection`、`WaitForConnection` 和 `shutdown` 返回 `Sql::DbPoolResult`：
+
+- `Success`：操作成功。
+- `Failed`：连接创建、初始化或重建失败。
+- `InvalidParam`：参数非法。
+- `AlreadyInitialized`：连接池已经初始化，需先调用 `shutdown()`。
+- `NotInitialized`：连接池未初始化或已经关闭。
+- `WaitQueueFull`：等待队列已满。
+- `ClosedWithBorrowed`：`shutdown()` 已完成，但关闭时仍有调用方持有借出连接。
+- `NotLeased`：归还的连接不在当前借出记录中。
+- `Rebuilt`：归还时 Ping 失败，已重建替代连接。
+
+`GetConnection()` 仍返回 `shared_ptr<Connection>`，`WaitQueueSize()` 返回队列长度。
 
 连接池对连接的所有权分为两种情况：
 
@@ -575,7 +589,7 @@ if (pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig))
 
 `shutdown()` 和连接池析构都会调用 `Close()` 关闭空闲连接，以及仍能锁定成功的借出连接，再释放空闲队列和弱引用记录。
 借出连接的对象内存仍由调用方持有的 `shared_ptr` 管理，最后一个 `shared_ptr` 释放后才真正销毁；关闭后连接立即失效，
-不能继续使用。`shutdown()` 返回 `false` 只表示关闭时仍有调用方持有借出连接，并不表示连接仍在运行；释放持有的
+不能继续使用。`shutdown()` 返回 `ClosedWithBorrowed` 只表示关闭时仍有调用方持有借出连接，并不表示连接仍在运行；释放持有的
 `shared_ptr` 后可再次调用 `shutdown()`。关闭过程中不得有其他线程同时访问这些连接；关闭后必须重新 `init` 才能再次借出。
 
 连接对象提供向下转换模板 `AsShared<T>()`，用于从 `Sql::Connection` 取得具体后端的 `shared_ptr`：
@@ -639,7 +653,7 @@ MySQL / SQLite / PostgreSQL / SQL Server 适配组件都只提供单连接对象
 ### 等待队列上限
 
 `WaitForConnection()` 在没有空闲连接时会把回调排入等待队列；等待数量达到 `waitQueueMax`（默认 1000）后，
-新的等待请求返回 `false`。
+新的等待请求返回 `WaitQueueFull`。未初始化或已关闭的连接池返回 `NotInitialized`。
 
 ---
 

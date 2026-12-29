@@ -254,8 +254,8 @@ int main()
         return Fail("wait queue should start empty");
     }
 
-    const bool accepted = pool.WaitForConnection([](std::shared_ptr<Sql::Connection>) {});
-    if (accepted)
+    const Sql::DbPoolResult accepted = pool.WaitForConnection([](std::shared_ptr<Sql::Connection>) {});
+    if (accepted != Sql::DbPoolResult::NotInitialized)
     {
         return Fail("WaitForConnection() should reject an inactive pool");
     }
@@ -263,7 +263,7 @@ int main()
     {
         return Fail("WaitQueueSize() should remain empty for an inactive pool");
     }
-    if (!pool.shutdown())
+    if (pool.shutdown() != Sql::DbPoolResult::Success)
     {
         return Fail("shutdown() failed on an idle pool");
     }

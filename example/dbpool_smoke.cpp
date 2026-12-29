@@ -56,7 +56,7 @@ int main()
     {
         return Fail("DbPool::Instance() returned different instances");
     }
-    if (!pool.init<Sql::SQLite::Connection>(config, sqliteConfig))
+    if (pool.init<Sql::SQLite::Connection>(config, sqliteConfig) != Sql::DbPoolResult::Success)
     {
         return Fail("DbPool::init() failed");
     }
@@ -259,7 +259,7 @@ int main()
     }
 
     bool delivered = false;
-    const bool accepted = pool.WaitForConnection(
+    const Sql::DbPoolResult accepted = pool.WaitForConnection(
         [&pool, &delivered, originalConnection](std::shared_ptr<Sql::Connection> leased)
         {
             if (leased == nullptr)
@@ -277,7 +277,7 @@ int main()
             pool.ReConnection(std::move(leased));
         });
 
-    if (!accepted || !delivered)
+    if (accepted != Sql::DbPoolResult::Success || !delivered)
     {
         return Fail("WaitForConnection() did not immediately hand over the idle connection");
     }
@@ -285,7 +285,7 @@ int main()
     {
         return Fail("wait queue should be empty after immediate delivery");
     }
-    if (!pool.shutdown())
+    if (pool.shutdown() != Sql::DbPoolResult::Success)
     {
         return Fail("DbPool::shutdown() failed");
     }
@@ -294,7 +294,7 @@ int main()
         return Fail("shutdown() did not release idle connections");
     }
 
-    if (!pool.init<Sql::SQLite::Connection>(config, sqliteConfig))
+    if (pool.init<Sql::SQLite::Connection>(config, sqliteConfig) != Sql::DbPoolResult::Success)
     {
         return Fail("DbPool::init() after shutdown failed");
     }
@@ -317,12 +317,12 @@ int main()
         return Fail("pool did not reclaim capacity after a borrowed connection expired");
     }
     pool.ReConnection(std::move(replacement));
-    if (!pool.shutdown())
+    if (pool.shutdown() != Sql::DbPoolResult::Success)
     {
         return Fail("DbPool second shutdown() failed");
     }
 
-    if (!pool.init<Sql::SQLite::Connection>(config, sqliteConfig))
+    if (pool.init<Sql::SQLite::Connection>(config, sqliteConfig) != Sql::DbPoolResult::Success)
     {
         return Fail("DbPool::init() before shutdown invalidation test failed");
     }
@@ -333,7 +333,7 @@ int main()
         return Fail("DbPool did not lend a connection for shutdown invalidation test");
     }
     std::weak_ptr<Sql::Connection> activeBorrowedWatch = activeBorrowed;
-    if (pool.shutdown())
+    if (pool.shutdown() != Sql::DbPoolResult::ClosedWithBorrowed)
     {
         return Fail("shutdown() should report a connection that is still borrowed");
     }
@@ -349,7 +349,7 @@ int main()
     {
         return Fail("shutdown() still allowed borrowing connections");
     }
-    if (pool.WaitForConnection([](std::shared_ptr<Sql::Connection>) {}))
+    if (pool.WaitForConnection([](std::shared_ptr<Sql::Connection>) {}) != Sql::DbPoolResult::NotInitialized)
     {
         return Fail("shutdown() still accepted connection waiters");
     }
@@ -358,7 +358,7 @@ int main()
     {
         return Fail("invalidated borrowed connection did not expire with its last shared_ptr");
     }
-    if (!pool.shutdown())
+    if (pool.shutdown() != Sql::DbPoolResult::Success)
     {
         return Fail("shutdown() after releasing invalidated connection failed");
     }
