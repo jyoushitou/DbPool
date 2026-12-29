@@ -857,14 +857,23 @@ namespace Sql
                 continue;
             }
             structure.name = name;
-            tableStructures.push_back(std::move(structure));
+            tableStructures.insert_or_assign(name, std::move(structure));
         }
         return loadedAll;
     }
 
-    const std::vector<QueryTable>& Connection::GetTableStructures() const noexcept
+    const QueryTableMap& Connection::GetTableStructures() const noexcept
     {
         return tableStructures;
+    }
+
+    void Connection::SetTableStructures(QueryTableMap structures)
+    {
+        for (auto& entry : structures)
+        {
+            entry.second.name = entry.first;
+        }
+        tableStructures = std::move(structures);
     }
 
     Connection::Connection(bool tempConnect)

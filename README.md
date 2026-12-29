@@ -85,7 +85,7 @@ DbPool/
 │   │   ├── Connection.h              # 通用连接基类
 │   │   ├── DbPoolConfig.h            # 连接配置与连接池配置
 │   │   ├── QueryResult.h             # 查询行、查询数据与通用查询结果
-│   │   └── QueryTable.h              # 表结构、列约束与列默认值
+│   │   └── QueryTable.h              # 表结构、列约束、列默认值与表结构映射
 │   └── source/Connection.cpp         # 公共元数据实现
 ├── MySQL/                             # ★ MySQL 单连接（适配组件）
 │   ├── include/                       # MySQL_Connection.h
@@ -350,7 +350,8 @@ if (sqlServer.Connect(sqlServerConfig))
 
 - `Common.h`：`DbResult`、`DbType`、`QueryStatus`、`QueryPage`、`DbValue`、`DbFieldValue`、`DbCompareOp` 与
   `DbCondition`。
-- `QueryTable.h`：`QueryDefaultValueType`、`QueryDefaultValue`、`QueryColumnConstraint` 与 `QueryTable`。
+- `QueryTable.h`：`QueryDefaultValueType`、`QueryDefaultValue`、`QueryColumnConstraint`、`QueryTable` 与
+  `QueryTableMap`。
 - `QueryResult.h`：`QueryRow`、`QueryData` 与 `QueryResult`。
 - `DbPoolConfig.h`：`ConnectionConfig` 与 `DbPoolConfig`。
 - `Connection.h`：通用连接基类 `Connection`。
@@ -386,9 +387,12 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 `QueryTableNames(names)` 由各后端实现，用于列出当前数据库中的用户基础表。这些接口供后续在 `Insert / Update`
 等操作中接入自动值校验，当前 DML 接口尚未自动调用。
 
-`Sql::Connection` 内部持有 `std::vector<QueryTable> tableStructures`。各后端连接成功后会查询当前数据库中的用户基础表并
-加载表结构，断开连接时清空；可通过 `GetTableStructures()` 读取，`RefreshTableStructures()` 手动刷新。
-`ExecuteDDL` 成功后会刷新该数组；直接通过 `QueryNoReturn` 执行 DDL 后需调用 `RefreshTableStructures()` 手动同步。
+`Sql::Connection` 内部持有 `Sql::QueryTableMap tableStructures`
+（即 `std::unordered_map<std::string, QueryTable>`）。各后端连接成功后会自动查询当前数据库中的用户基础表并加载表结构，
+断开连接时清空；可通过 `GetTableStructures()` 按表名读取，`RefreshTableStructures()` 手动刷新。
+上层连接池或调用方也可以通过 `SetTableStructures(map)` 替换当前缓存，映射的 key 会同步写入对应
+`QueryTable::name`。`ExecuteDDL` 成功后会再次刷新该映射；直接通过 `QueryNoReturn` 执行 DDL 后需手动调用
+`RefreshTableStructures()` 同步。
 
 `Sql::Connection` 还提供通用查询辅助接口 `Select(columns, tables)`、`Select(columns, table)`、
 `SelectSafe(columns, table)`、`SelectWhere(columns, tables, where)`、`SelectWhere(columns, tables, conditions)`、

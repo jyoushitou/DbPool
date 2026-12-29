@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -48,4 +49,7 @@ namespace Sql
         std::vector<DbType> formats;                   ///< 各列的数据类型，顺序与 columns 一致
         std::vector<QueryColumnConstraint> constraints; ///< 各列约束，顺序与 columns 一致
     };
+
+    /// @brief 表名到表结构的无序映射
+    using QueryTableMap = std::unordered_map<std::string, QueryTable>;
 } // namespace Sql

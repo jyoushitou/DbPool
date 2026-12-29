@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace
 {
@@ -206,13 +207,35 @@ int main()
     {
         return Fail("QueryTableStructure() accepted an invalid identifier");
     }
-    if (!conn.RefreshTableStructures() || conn.GetTableStructures().size() != 1 ||
-        conn.GetTableStructures()[0].name != "users" ||
-        conn.GetTableStructures()[0].columns != structure.columns ||
-        conn.GetTableStructures()[0].formats != structure.formats ||
-        conn.GetTableStructures()[0].constraints.size() != 3)
+    if (!conn.RefreshTableStructures())
+    {
+        return Fail("RefreshTableStructures() failed");
+    }
+    const Sql::QueryTableMap& tableStructures = conn.GetTableStructures();
+    const auto usersIt = tableStructures.find("users");
+    if (tableStructures.size() != 1 || usersIt == tableStructures.end() || usersIt->second.name != "users" ||
+        usersIt->second.columns != structure.columns || usersIt->second.formats != structure.formats ||
+        usersIt->second.constraints.size() != 3)
     {
         return Fail("RefreshTableStructures() returned unexpected table structures");
+    }
+
+    Sql::QueryTable externalTable;
+    externalTable.name = "ignored";
+    externalTable.columns.push_back("id");
+    Sql::QueryTableMap externalStructures;
+    externalStructures.emplace("external_users", std::move(externalTable));
+    conn.SetTableStructures(externalStructures);
+    const auto externalIt = conn.GetTableStructures().find("external_users");
+    if (conn.GetTableStructures().size() != 1 || conn.GetTableStructures().count("users") != 0 ||
+        externalIt == conn.GetTableStructures().end() || externalIt->second.name != "external_users" ||
+        externalIt->second.columns.size() != 1 || externalIt->second.columns[0] != "id")
+    {
+        return Fail("SetTableStructures() did not replace the cache");
+    }
+    if (!conn.RefreshTableStructures())
+    {
+        return Fail("RefreshTableStructures() did not restore the cache");
     }
 
     std::string validationError;
@@ -514,8 +537,9 @@ int main()
     {
         return Fail("reconnect failed");
     }
-    if (conn.GetTableStructures().size() != 1 || conn.GetTableStructures()[0].name != "users" ||
-        conn.GetTableStructures()[0].columns.size() != 3)
+    const auto reconnectedIt = conn.GetTableStructures().find("users");
+    if (conn.GetTableStructures().size() != 1 || reconnectedIt == conn.GetTableStructures().end() ||
+        reconnectedIt->second.name != "users" || reconnectedIt->second.columns.size() != 3)
     {
         return Fail("Connect() did not load table structures");
     }

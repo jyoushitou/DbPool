@@ -122,8 +122,13 @@ namespace Sql
                                        const DbCondition& condition, const QueryPage& page = QueryPage{});
 
         /// @brief      获取当前数据库下所有表的结构
-        /// @return     表结构数组的只读引用；未连接时为空
-        const std::vector<QueryTable>& GetTableStructures() const noexcept;
+        /// @return     表名到表结构的只读映射；未连接时为空
+        const QueryTableMap& GetTableStructures() const noexcept;
+
+        /// @brief      使用上层提供的表结构缓存替换当前缓存
+        /// @param[in]  structures 表名到表结构的映射；key 会同步写入对应 QueryTable::name
+        /// @note       可由上层连接池在连接成功后传入，以复用已有表结构元数据
+        void SetTableStructures(QueryTableMap structures);
 
         /// @brief      重新加载当前数据库下所有表的结构
         /// @return     true 全部加载成功；false 未连接或部分表结构加载失败
@@ -296,7 +301,7 @@ namespace Sql
         bool TempConnect;         ///< 连接类型：true 临时连接
         std::time_t LastUsedTime; ///< 最后一次使用时间（Utils::Time 时间戳）
         bool Connecting = false;  ///< 是否已连接
-        std::vector<QueryTable> tableStructures; ///< 当前数据库下所有表的结构
+        QueryTableMap tableStructures; ///< 当前数据库下所有表的结构（表名 -> 表结构）
 
     private:
         bool ddlEnabled_ = true;      ///< 是否允许执行 DDL 接口
