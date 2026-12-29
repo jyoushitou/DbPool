@@ -53,6 +53,20 @@ namespace Sql
             }
         }
 
+        /// @brief 在表结构中查找列下标
+        bool FindColumnIndex(const QueryTable& table, const std::string& column, std::size_t& index)
+        {
+            for (std::size_t i = 0; i < table.columns.size(); ++i)
+            {
+                if (table.columns[i] == column)
+                {
+                    index = i;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// @brief 不区分大小写比较 ASCII 字符串
         bool EqualsIgnoreCase(const std::string& value, const char* expected)
         {
@@ -815,6 +829,107 @@ namespace Sql
         }
     }
 
+    const QueryTable* Connection::FindTableStructure(const std::string& table)
+    {
+        const auto cached = tableStructures.find(table);
+        if (cached != tableStructures.end() && !cached->second.columns.empty())
+        {
+            return &cached->second;
+        }
+
+        if (!IsConnected() || !ValidateIdentifier(table))
+        {
+            return nullptr;
+        }
+
+        QueryTable structure = QueryTableStructure(table);
+        if (structure.columns.empty())
+        {
+            return nullptr;
+        }
+        structure.name = table;
+        const auto inserted = tableStructures.insert_or_assign(table, std::move(structure)).first;
+        return &inserted->second;
+    }
+
+    bool Connection::ValidateTableFields(const QueryTable& table, const std::vector<DbFieldValue>& fields,
+                                         std::string* error) const
+    {
+        if (error != nullptr)
+        {
+            error->clear();
+        }
+
+        QueryColumnConstraint fallbackConstraint;
+        for (const DbFieldValue& field : fields)
+        {
+            std::size_t index = 0;
+            if (!FindColumnIndex(table, field.column, index))
+            {
+                if (error != nullptr)
+                {
+                    *error = "列不存在：" + field.column;
+                }
+                return false;
+            }
+
+            const DbType type = index < table.formats.size() ? table.formats[index] : DbType::Unknown;
+            const QueryColumnConstraint& constraint =
+                index < table.constraints.size() ? table.constraints[index] : fallbackConstraint;
+            std::string valueError;
+            if (!ValidateValue(field.value, type, constraint, &valueError))
+            {
+                if (error != nullptr)
+                {
+                    *error = "列 " + field.column + " 的值非法：" + valueError;
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool Connection::ValidateTableConditions(const QueryTable& table, const std::vector<DbCondition>& conditions,
+                                             std::string* error) const
+    {
+        if (error != nullptr)
+        {
+            error->clear();
+        }
+
+        QueryColumnConstraint fallbackConstraint;
+        for (const DbCondition& condition : conditions)
+        {
+            std::size_t index = 0;
+            if (!FindColumnIndex(table, condition.column, index))
+            {
+                if (error != nullptr)
+                {
+                    *error = "条件列不存在：" + condition.column;
+                }
+                return false;
+            }
+            if (!condition.value.has_value())
+            {
+                continue;
+            }
+
+            const DbType type = index < table.formats.size() ? table.formats[index] : DbType::Unknown;
+            const QueryColumnConstraint& constraint =
+                index < table.constraints.size() ? table.constraints[index] : fallbackConstraint;
+            std::string valueError;
+            if (!ValidateValue(*condition.value, type, constraint, &valueError))
+            {
+                if (error != nullptr)
+                {
+                    *error = "条件列 " + condition.column + " 的值非法：" + valueError;
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
     QueryTable Connection::QueryTableStructure(const std::string& table)
     {
         if (!ValidateIdentifier(table))
@@ -1191,6 +1306,16 @@ namespace Sql
             values += literal;
         }
 
+        std::string validationError;
+        if (const QueryTable* structure = FindTableStructure(table))
+        {
+            if (!ValidateTableFields(*structure, fields, &validationError))
+            {
+                Utils::Out::Release::outErr("Insert 参数校验失败：" + validationError);
+                return DbResult::InvalidParam;
+            }
+        }
+
         return ToDbResult(QueryNoReturn("insert into " + table + " (" + columns + ") values (" + values + ");"));
     }
 
@@ -1235,6 +1360,21 @@ namespace Sql
             return conditionStatus;
         }
 
+        std::string validationError;
+        if (const QueryTable* structure = FindTableStructure(table))
+        {
+            if (!ValidateTableFields(*structure, fields, &validationError))
+            {
+                Utils::Out::Release::outErr("Update 参数校验失败：" + validationError);
+                return DbResult::InvalidParam;
+            }
+            if (!ValidateTableConditions(*structure, conditions, &validationError))
+            {
+                Utils::Out::Release::outErr("Update 条件校验失败：" + validationError);
+                return DbResult::InvalidParam;
+            }
+        }
+
         return ToDbResult(QueryNoReturn("update " + table + " set " + assignments + " where " + where));
     }
 
@@ -1268,6 +1408,16 @@ namespace Sql
         if (conditionStatus != DbResult::Success)
         {
             return conditionStatus;
+        }
+
+        std::string validationError;
+        if (const QueryTable* structure = FindTableStructure(table))
+        {
+            if (!ValidateTableConditions(*structure, conditions, &validationError))
+            {
+                Utils::Out::Release::outErr("DeleteWhere 条件校验失败：" + validationError);
+                return DbResult::InvalidParam;
+            }
         }
 
         return ToDbResult(QueryNoReturn("delete from " + table + " where " + where));

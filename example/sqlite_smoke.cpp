@@ -207,6 +207,38 @@ int main()
     {
         return Fail("QueryTableStructure() accepted an invalid identifier");
     }
+    if (!conn.GetTableStructures().empty())
+    {
+        return Fail("newly created table should not be cached before RefreshTableStructures()");
+    }
+    if (conn.Insert("users", {{"name", std::nullopt}}) != Sql::DbResult::InvalidParam)
+    {
+        return Fail("Insert() accepted NULL for a NOT NULL column");
+    }
+    const auto lazyIt = conn.GetTableStructures().find("users");
+    if (lazyIt == conn.GetTableStructures().end() || lazyIt->second.columns != structure.columns)
+    {
+        return Fail("DML validation did not load a missing table structure");
+    }
+    if (conn.Insert("users", {{"id", "not-an-int"}, {"name", "dave"}}) != Sql::DbResult::InvalidParam ||
+        conn.Insert("users", {{"missing_column", "x"}}) != Sql::DbResult::InvalidParam ||
+        conn.Update("users", {{"name", std::nullopt}}, {{"id", Sql::DbCompareOp::Equal, "1"}}) !=
+            Sql::DbResult::InvalidParam ||
+        conn.Update("users", {{"missing_column", "x"}}, {{"id", Sql::DbCompareOp::Equal, "1"}}) !=
+            Sql::DbResult::InvalidParam ||
+        conn.Update("users", {{"name", "dave"}}, {{"score", Sql::DbCompareOp::Equal, "not-an-int"}}) !=
+            Sql::DbResult::InvalidParam ||
+        conn.DeleteWhere("users", {{"missing_column", Sql::DbCompareOp::Equal, "x"}}) !=
+            Sql::DbResult::InvalidParam)
+    {
+        return Fail("DML table validation accepted invalid columns or values");
+    }
+    if (conn.DeleteWhere("users", {{"id", Sql::DbCompareOp::Equal, "1"},
+                                   {"score", Sql::DbCompareOp::Equal, std::nullopt}}) != Sql::DbResult::Success ||
+        conn.Changes() != 0)
+    {
+        return Fail("DML condition validation rejected NULL used for IS NULL");
+    }
     if (!conn.RefreshTableStructures())
     {
         return Fail("RefreshTableStructures() failed");
@@ -222,16 +254,24 @@ int main()
 
     Sql::QueryTable externalTable;
     externalTable.name = "ignored";
-    externalTable.columns.push_back("id");
+    externalTable.columns.push_back("name");
+    externalTable.formats.push_back(Sql::DbType::String);
+    Sql::QueryColumnConstraint externalConstraint;
+    externalConstraint.maxLength = 3;
+    externalTable.constraints.push_back(externalConstraint);
     Sql::QueryTableMap externalStructures;
     externalStructures.emplace("external_users", std::move(externalTable));
     conn.SetTableStructures(externalStructures);
     const auto externalIt = conn.GetTableStructures().find("external_users");
     if (conn.GetTableStructures().size() != 1 || conn.GetTableStructures().count("users") != 0 ||
         externalIt == conn.GetTableStructures().end() || externalIt->second.name != "external_users" ||
-        externalIt->second.columns.size() != 1 || externalIt->second.columns[0] != "id")
+        externalIt->second.columns.size() != 1 || externalIt->second.columns[0] != "name")
     {
         return Fail("SetTableStructures() did not replace the cache");
+    }
+    if (conn.Insert("external_users", {{"name", "toolong"}}) != Sql::DbResult::InvalidParam)
+    {
+        return Fail("DML validation did not apply injected column constraints");
     }
     if (!conn.RefreshTableStructures())
     {

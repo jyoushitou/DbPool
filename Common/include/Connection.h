@@ -153,6 +153,7 @@ namespace Sql
         /// @param[in]  fields 列名与列值列表
         /// @return     Success / Failed / NotConnected / InvalidParam
         /// @warning    表名和列名会做标识符校验，值由适配组件转义为 SQL 字面量
+        /// @note       表结构可用时，字段列必须存在且值须符合列类型与约束；结构无法获取时跳过该表结构校验
         virtual DbResult Insert(const std::string& table, const std::vector<DbFieldValue>& fields);
 
         /// @brief      更新满足条件的数据
@@ -161,6 +162,8 @@ namespace Sql
         /// @param[in]  conditions 非空条件列表，多个条件按 AND 组合
         /// @return     Success / Failed / NotConnected / InvalidParam
         /// @warning    表名和列名会做标识符校验，值由适配组件转义为 SQL 字面量
+        /// @note       表结构可用时，字段列与条件列必须存在，字段值和非 NULL 条件值须符合列类型与约束；
+        ///             条件值为 NULL 时允许用于 IS NULL / IS NOT NULL；结构无法获取时跳过表结构校验
         virtual DbResult Update(const std::string& table, const std::vector<DbFieldValue>& fields,
                                 const std::vector<DbCondition>& conditions);
 
@@ -175,6 +178,8 @@ namespace Sql
         /// @param[in]  conditions 非空条件列表，多个条件按 AND 组合
         /// @return     Success / Failed / NotConnected / InvalidParam
         /// @warning    表名和列名会做标识符校验，值由适配组件转义为 SQL 字面量
+        /// @note       表结构可用时，条件列必须存在且非 NULL 条件值须符合列类型与约束；
+        ///             条件值为 NULL 时允许用于 IS NULL / IS NOT NULL；结构无法获取时跳过表结构校验
         virtual DbResult DeleteWhere(const std::string& table, const std::vector<DbCondition>& conditions);
 
         /// @brief      创建表
@@ -280,6 +285,27 @@ namespace Sql
         /// @return     true 校验通过；false 不合法
         virtual bool ValidateValue(const DbValue& value, DbType type, const QueryColumnConstraint& constraint,
                                    std::string* error = nullptr) const;
+
+        /// @brief 查找表结构；缓存缺失或为空时按需查询当前连接并写入缓存
+        /// @param[in]  table 表名
+        /// @return     表结构指针；无法获取时返回 nullptr
+        const QueryTable* FindTableStructure(const std::string& table);
+
+        /// @brief 按表结构校验待写入字段的列名和值
+        /// @param[in]  table  表结构
+        /// @param[in]  fields 待写入字段
+        /// @param[out] error  可选的失败原因
+        /// @return     true 通过；false 列不存在或值不符合列类型/约束
+        bool ValidateTableFields(const QueryTable& table, const std::vector<DbFieldValue>& fields,
+                                 std::string* error = nullptr) const;
+
+        /// @brief 按表结构校验 DML 条件列和值（条件值为 NULL 时允许用于 IS NULL / IS NOT NULL）
+        /// @param[in]  table      表结构
+        /// @param[in]  conditions 条件列表
+        /// @param[out] error      可选的失败原因
+        /// @return     true 通过；false 列不存在或值不符合列类型/约束
+        bool ValidateTableConditions(const QueryTable& table, const std::vector<DbCondition>& conditions,
+                                     std::string* error = nullptr) const;
 
         /// @brief 查询指定表的结构与列约束
         /// @details 默认通过执行空结果集查询读取列元数据，后端可按需覆盖

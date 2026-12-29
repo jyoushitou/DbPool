@@ -384,15 +384,15 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 `Sql::Connection` 的受保护接口 `ValidateValue(value, type, constraint, error)` 按 `DbType` 与
 `QueryColumnConstraint` 校验 NULL、整数范围、无符号、布尔、浮点/定点格式、长度等约束；
 `QueryTableStructure(table)` 默认通过空结果集查询读取表结构与列约束，各后端可以覆盖；
-`QueryTableNames(names)` 由各后端实现，用于列出当前数据库中的用户基础表。这些接口供后续在 `Insert / Update`
-等操作中接入自动值校验，当前 DML 接口尚未自动调用。
+`QueryTableNames(names)` 由各后端实现，用于列出当前数据库中的用户基础表。`Insert`、`Update` 与 `DeleteWhere`
+会自动使用表结构调用这些校验，具体规则见下文 DML 接口说明。
 
 `Sql::Connection` 内部持有 `Sql::QueryTableMap tableStructures`
 （即 `std::unordered_map<std::string, QueryTable>`）。各后端连接成功后会自动查询当前数据库中的用户基础表并加载表结构，
 断开连接时清空；可通过 `GetTableStructures()` 按表名读取，`RefreshTableStructures()` 手动刷新。
 上层连接池或调用方也可以通过 `SetTableStructures(map)` 替换当前缓存，映射的 key 会同步写入对应
 `QueryTable::name`。`ExecuteDDL` 成功后会再次刷新该映射；直接通过 `QueryNoReturn` 执行 DDL 后需手动调用
-`RefreshTableStructures()` 同步。
+`RefreshTableStructures()` 同步。使用表结构校验的 DML 接口同样依赖这份缓存，原始 DDL 后应先刷新再执行 DML。
 
 `Sql::Connection` 还提供通用查询辅助接口 `Select(columns, tables)`、`Select(columns, table)`、
 `SelectSafe(columns, table)`、`SelectWhere(columns, tables, where)`、`SelectWhere(columns, tables, conditions)`、
@@ -422,6 +422,17 @@ SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 表名和列名会按简单标识符规则校验（字母/数字/下划线，可带点号分隔的 schema），值由各数据库适配组件按自身语法
 转义为 SQL 字面量，避免通过值注入 SQL。参数非法返回 `InvalidParam`；需要函数、OR 条件或复杂 SQL 表达式时
 使用 `QueryNoReturn`，由调用方保证 SQL 可信。
+
+在标识符与条件语法校验通过后、真正执行 SQL 前，`Insert`、`Update` 和 `DeleteWhere` 还会使用 `tableStructures`
+按列名精确匹配校验参数。缓存中没有该表或该表的 `columns` 为空时，会先调用 `QueryTableStructure()` 按需加载并写入缓存。
+校验规则如下：
+
+- `Insert` / `Update` 的字段列以及 `Update` / `DeleteWhere` 的条件列必须存在于表结构。
+- 非 NULL 的字段值和条件值按对应列的 `DbType` 与 `QueryColumnConstraint` 校验类型、整数范围、无符号、长度、
+  小数位等约束；表结构缺少对应类型或约束时，分别回退为 `DbType::Unknown` 和默认约束。
+- 条件值为 `NULL` 时跳过类型与可空约束校验，以继续支持 `IS NULL` / `IS NOT NULL`（仍需通过条件运算符检查）。
+- 表结构校验失败会记录包含列名和原因的错误并返回 `InvalidParam`，不执行 SQL；表结构无法获取时跳过该项校验，
+  保持兼容，由数据库自身约束兜底。
 
 DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop(table)`，
 其他完整 DDL 语句可通过 `ExecuteDDL(sql)` 执行。这些接口默认启用，可用 `SetDDLEnabled(false)` 禁用、
