@@ -28,8 +28,8 @@ namespace Sql::PostgreSQL
             database = "postgres";
         }
 
-        std::string sslMode = "prefer";          ///< sslmode 参数（disable / require / verify-full 等）
-        std::string applicationName = "dbpool";  ///< application_name 参数
+        std::string sslMode = "prefer";         ///< sslmode 参数（disable / require / verify-full 等）
+        std::string applicationName = "dbpool"; ///< application_name 参数
     };
 
     /// @class       Connection
@@ -63,8 +63,7 @@ namespace Sql::PostgreSQL
         /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
         /// @warning    definition 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
         /// @note       definition 与 tableOptions 会做 DDL 片段安全检查；片段无需以分号结尾
-        DbResult Create(const std::string& table, const std::string& definition,
-                        const std::string& tableOptions);
+        DbResult Create(const std::string& table, const std::string& definition, const std::string& tableOptions);
 
         /// @brief      使用 SELECT 结果创建表（CREATE TABLE ... AS SELECT）
         /// @param[in]  table        新表名，可带 schema 前缀，如 "analytics.users"
@@ -113,9 +112,6 @@ namespace Sql::PostgreSQL
         /// @return     true 通过；false 不是 RENAME TO 或 OWNER TO 形式
         static bool ValidateSchemaAction(const std::string& action);
 
-        /// @brief      关闭连接（可重复调用）
-        void DisConnect();
-
     protected:
         /// @brief 将值转义为 SQL 字面量（nullopt 输出 NULL）
         bool QuoteValue(const DbValue& value, std::string& out) const override;
@@ -127,6 +123,9 @@ namespace Sql::PostgreSQL
         bool QueryTableNames(std::vector<std::string>& names) override;
 
     private:
+        /// @brief      关闭连接（可重复调用）
+        void DisConnect();
+
         Connection(const Connection&) = delete;
         Connection& operator=(const Connection&) = delete;
 
