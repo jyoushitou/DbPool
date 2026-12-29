@@ -2,15 +2,12 @@
 
 > 1 个不依赖任何数据库客户端的通用连接池核心组件（`dbpool` / `dbpool::core`），
 > 加上 MySQL / SQLite / PostgreSQL / SQL Server 四个可独立安装的适配组件；只装自己用到的数据库即可。
-> RPC 微服务同样直接使用通用 `Sql::DbPool` 与 MySQL 适配组件。
 
 ![C++](https://img.shields.io/badge/C++-17-%2300599C?style=flat-square&logo=c%2B%2B)
 ![MySQL](https://img.shields.io/badge/MySQL-8-%234479A1?style=flat-square&logo=mysql)
 ![SQLite](https://img.shields.io/badge/SQLite-3-%23003B57?style=flat-square&logo=sqlite)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-%23336791?style=flat-square&logo=postgresql)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-ODBC-CC2927?style=flat-square&logo=microsoftsqlserver)
-![Boost](https://img.shields.io/badge/Boost-Asio-%23F6822B?style=flat-square&logo=boost)
-![Protobuf](https://img.shields.io/badge/Protobuf-7-%234285F4?style=flat-square&logo=google)
 
 ---
 
@@ -37,7 +34,6 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - **通用连接池**（`source/include/DbPool.h` / `source/source/DbPool.cpp`）：`Sql::DbPool` 完成预创建、
   等待队列、空闲回收与 Ping 失败重建；`init<TConnection>(poolConfig, connectionConfig)` 指定后端连接类型和配置，
   连接池采用懒汉单例，空闲连接由池强持有，借出期间只保存 `weak_ptr`，并通过 `GetConnection()` 返回 `shared_ptr`。
-- **RPC 微服务**（`source/`）：使用 `Sql::DbPool` 创建连接池，通过 MySQL 适配组件提供连接，经 TCP + Protobuf 提供服务。
 
 > `Sql::Connection` 是通用单连接基类；各数据库的连接类型为 `Sql::MySQL::Connection`、
 > `Sql::SQLite::Connection`、`Sql::PostgreSQL::Connection`、`Sql::SQLServer::Connection`。
@@ -57,7 +53,6 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
                        Sql::SQLServer::Connection（ODBC）
                          SQLDriverConnect / SQLExecDirect
 
-   Sql::DbPool（source/include/DbPool.h）+ MySQL 适配组件 → source/ MySQL RPC 微服务
 ```
 
 ---
@@ -69,9 +64,6 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
 - 🔌 **通用单连接接口** — `Connection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
 - 🧾 **统一查询结果** — `Query(sql)` 返回 `Sql::QueryResult`（`data` 为 `Sql::QueryData`，包含 `table` 表结构与列约束和 `rows` 二维数据行，`status` 为 `Sql::QueryStatus` 状态码，另含 `ok`、错误与附加信息）
-- 🧵 **线程池并发执行** — RPC 微服务可配置线程数，业务任务异步并发执行
-- 🔐 **配置中心接入** — 由配置中心（ServiceID=4）下发 MySQL 连接参数，支持热更新配置
-- 🔌 **TCP 长连接** — 基于 Boost.Asio / jyoushitou-commonnet 的独立 TCP RPC 服务
 
 ---
 
@@ -103,46 +95,10 @@ DbPool/
 ├── example/                           # 演示程序与测试（dbpool_demo / dbpool_smoke / sqlite_smoke / postgresql_smoke / sqlserver_smoke / dbpool_pool_smoke）
 ├── cmake/                             # DbPoolLibrary.cmake / 查找模块 / 1+n 组件配置模板
 ├── ports/jyoushitou-dbpool/           # vcpkg 覆盖端口（features: mysql/sqlite/postgresql/sqlserver）
-├── source/                            # MySQL RPC 微服务（可选目标）
-│   ├── main.cpp                       # 服务入口（默认端口 60908）
-│   ├── include/SQLWork.h              # RPC 业务声明
-│   ├── include/DbPool.h               # ★ 通用连接池声明
-│   ├── source/SQLWork.cpp
-│   ├── source/DbPool.cpp              # ★ 通用连接池实现
-│   └── CMakeLists.txt
+├── source/                            # ★ 通用连接池核心
+│   ├── include/DbPool.h               # 通用连接池声明
+│   └── source/DbPool.cpp              # 通用连接池实现
 └── README.md
-```
-
----
-
-## 🧩 消息协议
-
-基于 Protobuf 的 `sql_node` 消息，通过 TCP 传输：
-
-| type | 含义             | 处理方式                              |
-| ---- | ---------------- | ------------------------------------- |
-| 0    | 握手信息         | 回复确认                              |
-| 1    | 配置中心下发配置 | 校验后应用连接参数并初始化连接池      |
-| >1   | 业务请求         | 构建任务 → 线程池 + 连接池执行 → 回复 |
-
-### 配置消息（type=1）
-
-由配置中心（`ConfigServiceID=4`）下发 `sql_init`：
-
-```protobuf
-message sql_init {
-    string ip = 1;
-    uint32 port = 2;
-    string user = 3;
-    string password = 4;
-    string db = 5;
-    uint32 initsize = 6;      // 初始连接数
-    uint32 maxsize = 7;       // 最大连接数
-    uint32 timemax = 8;       // 空闲回收时间
-    uint32 timeout = 9;       // 连接超时
-    uint32 threadpoolsize = 10; // 线程池线程数
-    uint32 Wait_Queue_Max = 11; // 等待队列上限（0 按默认 10 处理）
-}
 ```
 
 ---
@@ -164,7 +120,6 @@ message sql_init {
 - PostgreSQL 适配：`libpq`（如 `vcpkg install libpq:x64-windows`）
 - SQL Server 适配：ODBC SDK + SQL Server ODBC 驱动；Windows SDK 自带 `sql.h` / `sqlext.h` /
   `odbc32.lib`，运行时需要安装 Microsoft ODBC Driver 17/18 for SQL Server（或通过 `connectionString` 指定其他 ODBC 驱动）
-- 仅微服务目标还需要：`jyoushitou-commonnet`（导入目标 `jyoushitou::Net::Server`，内部依赖 Boost.Asio）、`protobuf`（含 protoc）、仓库外的 `ThreadPool` 头文件与 `.proto` 协议源文件
 
 ```bash
 # 公共依赖
@@ -179,11 +134,6 @@ vcpkg install "jyoushitou-dbpool[mysql]:x64-windows" ^
   --overlay-ports=<本仓库>/ports ^
   --overlay-ports=<Utils仓库>/ports
 # 组合示例：jyoushitou-dbpool[mysql,sqlite]、jyoushitou-dbpool[postgresql]、jyoushitou-dbpool[sqlserver]
-
-# 需要构建 RPC 微服务时：
-vcpkg install jyoushitou-commonnet:x64-windows ^
-  --overlay-ports=<Net仓库>/ports ^
-  --overlay-ports=<Utils仓库>/ports
 ```
 
 ### 构建
@@ -221,12 +171,6 @@ set MYSQL_PASSWORD=123456
 set MYSQL_DB=test
 build/example/Release/dbpool_demo.exe
 ```
-
-> 微服务目标（`source/`，默认端口 60908）已迁移到 vcpkg 的 `jyoushitou-utils` / `jyoushitou-commonnet`，需显式开启：
-> `cmake -B build -DDBPOOL_BUILD_MYSQL_SERVICE=ON`
-> 构建产物为 `build/source/Release/dbpool_mysql_service.exe`。它还会自动查找 `Common_CPP/ThreadPool/include/ThreadPool.h`
-> 与 `WebServer/proto/source/{Common,MySQL,User}.proto`，找不到时用 `-DDBPOOL_COMMON_DIR=<目录>` /
-> `-DDBPOOL_PROTO_SOURCE_DIR=<目录>` 指定；协议代码由 vcpkg 的 `protoc` 重新生成。
 
 ---
 
@@ -666,9 +610,6 @@ if (leased != nullptr)
 | `DBPOOL_BUILD_SQLITE` | `ON` | 构建 SQLite 适配组件 `dbpool-sqlite`；找不到 `unofficial-sqlite3` 时自动跳过 |
 | `DBPOOL_BUILD_POSTGRESQL` | `ON` | 尝试构建 PostgreSQL 适配组件 `dbpool-postgresql`；找不到 libpq 时自动跳过 |
 | `DBPOOL_BUILD_SQLSERVER` | `ON` | 构建 SQL Server 适配组件 `dbpool-sqlserver`（ODBC）；找不到 ODBC SDK 时自动跳过 |
-| `DBPOOL_BUILD_MYSQL_SERVICE` | `OFF` | 构建 RPC 微服务（需要 MySQL 适配组件） |
-| `DBPOOL_COMMON_DIR` | 自动查找 | 微服务：含 `ThreadPool/include/ThreadPool.h` 的公共组件目录 |
-| `DBPOOL_PROTO_SOURCE_DIR` | 自动查找 | 微服务：含 `Common.proto` / `MySQL.proto` / `User.proto` 的目录 |
 
 ---
 
@@ -695,9 +636,10 @@ MySQL / SQLite / PostgreSQL / SQL Server 适配组件都只提供单连接对象
   └─ 定时巡检（5~60s）→ 回收空闲超时的临时连接，并清理已失效的借出 weak_ptr
 ```
 
-### 限流保护
+### 等待队列上限
 
-当连接池耗尽且等待队列超过 `Wait_Queue_Max`（默认 10）时，新的请求会立即收到 `"服务器繁忙，请稍后重试"` 的回复，保障服务稳定性。
+`WaitForConnection()` 在没有空闲连接时会把回调排入等待队列；等待数量达到 `waitQueueMax`（默认 1000）后，
+新的等待请求返回 `false`。
 
 ---
 
@@ -705,10 +647,5 @@ MySQL / SQLite / PostgreSQL / SQL Server 适配组件都只提供单连接对象
 
 - [x] 拆出通用单连接接口，并封装 MySQL / SQLite / PostgreSQL / SQL Server 四个 C API 单连接
 - [x] 拆分为 1 + n 个组件：通用连接池核心组件 `dbpool::core` + 按需数据库适配组件（vcpkg 通过 features 选择）
-- [x] 微服务源码迁移到 vcpkg 的 `jyoushitou-utils` / `jyoushitou-commonnet` 新接口（微服务目标仍为可选项）
-- [ ] `ThreadPool` 也拆分为独立 vcpkg 组件，并让微服务默认参与构建
-- [ ] 更多业务类型支持（注册、登录、设备管理等）
 - [ ] 日志归档（`InsertLog`）
-- [ ] 配置中心 Token 校验（当前仅校验 ServiceID）
-- [ ] 用户密码加密存储
 - [ ] 慢查询日志与统计

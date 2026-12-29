@@ -50,7 +50,6 @@ int main()
     {
         return Fail("unexpected default MySQL Config");
     }
-
     // MySQL 专属 DDL 扩展生成的 SQL
     {
         DdlCaptureConnection ddlCapture;

@@ -75,7 +75,6 @@ endif()
 option(DBPOOL_BUILD_SHARED "构建动态库（.dll/.so）；OFF 则构建静态库" ON)
 option(DBPOOL_BUILD_TESTS "构建冒烟测试（验证头文件 + 库可正常链接）" OFF)
 option(DBPOOL_BUILD_EXAMPLE "构建独立可运行的演示程序 dbpool_demo" ON)
-option(DBPOOL_BUILD_MYSQL_SERVICE "同时构建 MySQL RPC 微服务（需要 vcpkg 的 jyoushitou-commonnet 以及外部 proto / ThreadPool）" OFF)
 option(DBPOOL_BUILD_MYSQL "构建 MySQL 适配组件（需要 MySQL 客户端；找不到时跳过）" ON)
 option(DBPOOL_BUILD_SQLITE "构建 SQLite 连接后端（需要 vcpkg 的 sqlite3）" ON)
 option(DBPOOL_BUILD_POSTGRESQL "构建 PostgreSQL 连接后端（需要 libpq；找不到时跳过）" ON)
@@ -106,13 +105,6 @@ if(DBPOOL_BUILD_TESTS)
 endif()
 if(DBPOOL_BUILD_EXAMPLE OR DBPOOL_BUILD_TESTS)
     add_subdirectory(example)
-endif()
-
-# ============================================================
-# 可选：MySQL RPC 微服务（依赖仓库外公共组件，默认关闭）
-# ============================================================
-if(DBPOOL_BUILD_MYSQL_SERVICE)
-    add_subdirectory(source)
 endif()
 
 # ============================================================

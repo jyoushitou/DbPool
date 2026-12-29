@@ -56,7 +56,6 @@ vcpkg_cmake_configure(
         -DDBPOOL_BUILD_SHARED=${_dbpool_shared}
         -DDBPOOL_BUILD_TESTS=OFF
         -DDBPOOL_BUILD_EXAMPLE=OFF
-        -DDBPOOL_BUILD_MYSQL_SERVICE=OFF
         -DDBPOOL_BUILD_MYSQL=${_dbpool_build_mysql}
         -DDBPOOL_BUILD_SQLITE=${_dbpool_build_sqlite}
         -DDBPOOL_BUILD_POSTGRESQL=${_dbpool_build_postgresql}
