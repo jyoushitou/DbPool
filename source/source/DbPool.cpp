@@ -30,16 +30,35 @@ namespace Sql
         {
             monitorThread_.join();
         }
-
-        std::lock_guard<std::mutex> lock(mutex_);
-        while (!idleQueue_.empty())
+        std::vector<std::shared_ptr<Connection>> closing;
         {
-            idleQueue_.pop();
+            std::lock_guard<std::mutex> lock(mutex_);
+            closing.reserve(idleQueue_.size() + leasedConnections_.size());
+            while (!idleQueue_.empty())
+            {
+                if (idleQueue_.front())
+                {
+                    closing.push_back(idleQueue_.front());
+                }
+                idleQueue_.pop();
+            }
+            for (auto& entry : leasedConnections_)
+            {
+                if (std::shared_ptr<Connection> conn = entry.second.lock())
+                {
+                    closing.push_back(std::move(conn));
+                }
+            }
+            leasedConnections_.clear();
+            while (!waitQueue_.empty())
+            {
+                waitQueue_.pop();
+            }
         }
-        leasedConnections_.clear();
-        while (!waitQueue_.empty())
+
+        for (const std::shared_ptr<Connection>& conn : closing)
         {
-            waitQueue_.pop();
+            conn->Close();
         }
     }
 
@@ -304,8 +323,7 @@ namespace Sql
         while (!stop_.load())
         {
             const int interval = std::max(5, std::min(60, config_.idleTimeoutSeconds / 3));
-            monitorCv_.wait_for(lock, std::chrono::seconds(interval),
-                                [this]() { return stop_.load(); });
+            monitorCv_.wait_for(lock, std::chrono::seconds(interval), [this]() { return stop_.load(); });
 
             if (stop_.load())
             {

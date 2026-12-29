@@ -67,6 +67,9 @@ namespace Sql::SQLServer
         /// @brief      检查连接是否可用（执行 SELECT 1）
         bool Ping() override;
 
+        /// @brief      关闭当前连接并释放底层句柄（可重复调用）
+        void Close() noexcept override;
+
         /// @brief      执行不返回结果集的 SQL
         bool QueryNoReturn(const std::string& sql) override;
 

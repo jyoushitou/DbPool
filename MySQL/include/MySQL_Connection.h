@@ -66,6 +66,9 @@ namespace Sql::MySQL
         /// @brief      检查连接是否可用
         bool Ping() override;
 
+        /// @brief      关闭当前连接并释放底层句柄（可重复调用）
+        void Close() noexcept override;
+
         // === 基类接口的 MySQL 原生实现 ===
         // 查询辅助接口与 DML/DDL 的校验、拼装逻辑复用 Sql::Connection，
         // 底层分别由 QueryImpl() 与 QueryNoReturn() 执行。

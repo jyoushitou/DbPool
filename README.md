@@ -382,6 +382,9 @@ SQL Server 使用 `SQLDescribeCol` 的可空、长度与小数位；未获取到
 `mysql_info()` 返回的内容，PostgreSQL 适配组件填入 `PQcmdStatus()` 返回的命令状态；其余情况保持为空字符串。
 SQLite 的 `:memory:` 数据库只存在于当前连接实例中。
 
+`Sql::Connection` 提供公共虚接口 `Close()`（`noexcept`），用于主动关闭并失效当前连接、释放底层数据库句柄；
+该接口可重复调用，不销毁 `Connection` 对象本身。它也是连接池销毁时关闭仍被借出连接的统一入口。
+
 `Sql::Connection` 的受保护接口 `ValidateValue(value, type, constraint, error)` 按 `DbType` 与
 `QueryColumnConstraint` 校验 NULL、整数范围、无符号、布尔、浮点/定点格式、长度等约束；
 `QueryTableStructure(table)` 默认通过空结果集查询读取表结构与列约束，各后端可以覆盖；
@@ -622,6 +625,11 @@ if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::Connectio
   `std::function<void(std::shared_ptr<Connection>)>`。
 - 如果调用方未归还就释放了唯一的 `shared_ptr`，连接会销毁；池在后续获取连接时清理这条失效的 `weak_ptr` 记录
   并释放容量。正常使用仍应显式调用 `ReConnection()`。
+
+连接池析构时会先调用 `Close()` 关闭空闲连接、以及 `leasedConnections_` 中仍能锁定成功的借出连接，再释放空闲队列
+和弱引用记录。借出连接的对象内存仍由调用方持有的 `shared_ptr` 管理，最后一个 `shared_ptr` 释放后才真正销毁；
+此时连接已经失效，不能继续使用。析构过程中不得有其他线程同时访问这些连接。注意，显式 `shutdown()` 仍按原语义
+要求先归还全部借出连接，否则返回 `false`；主动关闭借出连接发生在连接池对象析构时。
 
 连接对象提供向下转换模板 `AsShared<T>()`，用于从 `Sql::Connection` 取得具体后端的 `shared_ptr`：
 

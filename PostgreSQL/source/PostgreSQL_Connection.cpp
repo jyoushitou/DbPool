@@ -206,6 +206,17 @@ namespace Sql::PostgreSQL
         tableStructures.clear();
     }
 
+    void Connection::Close() noexcept
+    {
+        try
+        {
+            DisConnect();
+        }
+        catch (...)
+        {
+        }
+    }
+
     bool Connection::Ping()
     {
         if (conn == nullptr || !Connecting)

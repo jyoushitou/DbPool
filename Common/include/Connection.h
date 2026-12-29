@@ -36,6 +36,11 @@ namespace Sql
         Connection(const Connection&) = delete;
         Connection& operator=(const Connection&) = delete;
 
+        /// @brief      关闭当前连接并释放底层数据库句柄（可重复调用）
+        /// @details    仅使连接失效，不销毁 Connection 对象本身；连接池销毁时会调用此接口关闭仍被借出的连接
+        /// @note       关闭后连接进入未连接状态，调用方应停止使用；对象内存在最后一个 shared_ptr 释放时回收
+        virtual void Close() noexcept = 0;
+
         /// @brief      将当前连接向下转换为指定子类的 shared_ptr
         /// @tparam     T 目标连接子类
         /// @return     转换成功时返回与当前对象共享所有权的 shared_ptr；类型不匹配或对象未由 shared_ptr

@@ -220,6 +220,17 @@ namespace Sql::MySQL
         return true;
     }
 
+    void Connection::Close() noexcept
+    {
+        try
+        {
+            DisConnect();
+        }
+        catch (...)
+        {
+        }
+    }
+
     /// @brief      执行无返回结果的语句
     /// @param[in]  sql 完整 SQL
     /// @return     true 执行成功；false 未连接或执行失败

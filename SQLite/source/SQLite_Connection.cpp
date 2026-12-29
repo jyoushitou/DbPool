@@ -194,6 +194,17 @@ namespace Sql::SQLite
         tableStructures.clear();
     }
 
+    void Connection::Close() noexcept
+    {
+        try
+        {
+            DisConnect();
+        }
+        catch (...)
+        {
+        }
+    }
+
     bool Connection::Ping()
     {
         if (db == nullptr || !Connecting)

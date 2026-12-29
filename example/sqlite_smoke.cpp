@@ -43,6 +43,11 @@ namespace
             return connection_.Ping();
         }
 
+        void Close() noexcept override
+        {
+            connection_.Close();
+        }
+
         bool QueryNoReturn(const std::string& sql) override
         {
             return connection_.QueryNoReturn(sql);
@@ -639,7 +644,12 @@ int main()
     {
         return Fail("Drop() did not refresh cached table structures");
     }
-    conn.DisConnect();
+    conn.Close();
+    if (conn.IsConnected() || conn.Ping() || !conn.GetTableStructures().empty())
+    {
+        return Fail("Close() did not disconnect the SQLite connection");
+    }
+    conn.Close();
 
     fs::remove(dbPath, ec);
     std::printf("dbpool sqlite smoke test passed\n");

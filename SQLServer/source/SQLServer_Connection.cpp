@@ -302,6 +302,17 @@ namespace Sql::SQLServer
         tableStructures.clear();
     }
 
+    void Connection::Close() noexcept
+    {
+        try
+        {
+            DisConnect();
+        }
+        catch (...)
+        {
+        }
+    }
+
     bool Connection::Ping()
     {
         if (!Connecting || dbc == SQL_NULL_HDBC)

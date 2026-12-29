@@ -28,6 +28,7 @@ namespace Sql
     ///              采用懒汉单例；空闲连接由池强持有，借出期间池只保存 weak_ptr，连接由调用方通过 shared_ptr 持有。
     ///              可通过 Connection::AsShared<T>() 取得指定子类的共享指针。
     /// @warning     驱动对象（Factory 捕获的资源）的生命周期必须覆盖连接池的使用期
+    /// @warning     连接池析构时会主动调用 Connection::Close() 关闭仍被借出的连接；析构期间不得并发使用这些连接
     class DbPool
     {
     public:
