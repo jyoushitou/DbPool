@@ -26,6 +26,8 @@ namespace Sql
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
     class Connection : public std::enable_shared_from_this<Connection>
     {
+        friend class DbPool;
+
     public:
         /// @brief      构造函数
         /// @param[in]  tempConnect true 临时连接（可被监控线程空闲回收）；false 常驻连接
@@ -273,14 +275,15 @@ namespace Sql
         /// @brief      是否已连接到数据库
         bool IsConnected() const noexcept;
 
-        /// @brief      获取距最后一次使用的秒数
+        /// @brief      获取连接的空闲时间（距最后一次使用或归还的秒数）
         /// @return     空闲秒数
-        long long GetLastSeconds() const noexcept;
-
-        /// @brief      刷新最后使用时间
-        void SetUpdateLastTime() noexcept;
+        long long GetIdleSeconds() const noexcept;
 
     protected:
+        /// @brief 刷新最后使用时间
+        /// @details 供后端子类在成功操作后调用，连接池归还空闲连接时也会刷新空闲计时
+        void SetUpdateLastTime() noexcept;
+
         /// @brief 校验简单标识符（字母/数字/下划线，可带点号分隔的 schema）
         static bool ValidateIdentifier(const std::string& name);
 

@@ -336,7 +336,7 @@ namespace Sql
                 std::shared_ptr<Connection> conn = std::move(idleQueue_.front());
                 idleQueue_.pop();
 
-                if (conn->GetTempConnect() && config_.idleTimeoutSeconds < conn->GetLastSeconds())
+            if (conn->GetTempConnect() && config_.idleTimeoutSeconds < conn->GetIdleSeconds())
                 {
                     continue;
                 }

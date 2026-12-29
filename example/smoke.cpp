@@ -114,7 +114,7 @@ int main()
         {
             return Fail("TempConnect flag not preserved");
         }
-        if (conn.GetLastSeconds() < 0)
+        if (conn.GetIdleSeconds() < 0)
         {
             return Fail("LastUsedTime not initialized");
         }

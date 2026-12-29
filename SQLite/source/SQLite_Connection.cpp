@@ -224,6 +224,7 @@ namespace Sql::SQLite
         }
 
         sqlite3_free(errorMessage);
+        SetUpdateLastTime();
         return true;
     }
 

@@ -1489,7 +1489,7 @@ namespace Sql
         return ddlEnabled_;
     }
 
-    long long Connection::GetLastSeconds() const noexcept
+    long long Connection::GetIdleSeconds() const noexcept
     {
         return static_cast<long long>(Utils::Time::computeTime(LastUsedTime));
     }

@@ -429,6 +429,7 @@ namespace Sql::MySQL
             return false;
         }
 
+        SetUpdateLastTime();
         return true;
     }
 

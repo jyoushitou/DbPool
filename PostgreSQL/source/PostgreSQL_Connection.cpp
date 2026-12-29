@@ -235,6 +235,10 @@ namespace Sql::PostgreSQL
         {
             PQclear(result);
         }
+        if (ok)
+        {
+            SetUpdateLastTime();
+        }
         return ok;
     }
 

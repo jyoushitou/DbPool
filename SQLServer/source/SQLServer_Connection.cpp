@@ -338,6 +338,10 @@ namespace Sql::SQLServer
         }
 
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+        if (ok)
+        {
+            SetUpdateLastTime();
+        }
         return ok;
     }
 

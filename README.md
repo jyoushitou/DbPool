@@ -626,6 +626,11 @@ if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::Connectio
 - 如果调用方未归还就释放了唯一的 `shared_ptr`，连接会销毁；池在后续获取连接时清理这条失效的 `weak_ptr` 记录
   并释放容量。正常使用仍应显式调用 `ReConnection()`。
 
+连接池监控线程通过 `GetIdleSeconds()` 读取 `LastUsedTime` 判断空闲超时。四个单连接组件会在 `Connect()`、
+`Ping()` 成功以及 `Query()` / `QueryNoReturn()` 成功时调用 `SetUpdateLastTime()`；连接归还到空闲队列时池也会
+再次刷新该时间。`SetUpdateLastTime()` 是 `Connection` 的 protected 接口，连接池通过友元关系在归还空闲连接时刷新；
+外部统一通过公开的 `GetIdleSeconds()` 读取连接空闲秒数。
+
 连接池析构时会先调用 `Close()` 关闭空闲连接、以及 `leasedConnections_` 中仍能锁定成功的借出连接，再释放空闲队列
 和弱引用记录。借出连接的对象内存仍由调用方持有的 `shared_ptr` 管理，最后一个 `shared_ptr` 释放后才真正销毁；
 此时连接已经失效，不能继续使用。析构过程中不得有其他线程同时访问这些连接。注意，显式 `shutdown()` 仍按原语义
