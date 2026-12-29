@@ -76,11 +76,6 @@ namespace Sql::MySQL
             }
         }
 
-        /// @brief 字符串是否包含 NUL 字节
-        bool ContainsNull(const std::string& value)
-        {
-            return value.find('\0') != std::string::npos;
-        }
     } // namespace
 
     /// @brief      构造函数
@@ -453,8 +448,8 @@ namespace Sql::MySQL
     DbResult Connection::Create(const std::string& table, const std::string& definition,
                                 const std::string& tableOptions)
     {
-        if (!ValidateIdentifier(table) || definition.empty() || ContainsNull(definition) ||
-            ContainsNull(tableOptions))
+        if (!ValidateIdentifier(table) || !ValidateDDLFragment(definition) ||
+            !ValidateDDLFragment(tableOptions, true))
         {
             return DbResult::InvalidParam;
         }
@@ -479,8 +474,8 @@ namespace Sql::MySQL
     DbResult Connection::CreateAs(const std::string& table, const std::string& selectSql,
                                   const std::string& tableOptions)
     {
-        if (!ValidateIdentifier(table) || selectSql.empty() || ContainsNull(selectSql) ||
-            ContainsNull(tableOptions))
+        if (!ValidateIdentifier(table) || !ValidateSelectSql(selectSql) ||
+            !ValidateDDLFragment(tableOptions, true))
         {
             return DbResult::InvalidParam;
         }

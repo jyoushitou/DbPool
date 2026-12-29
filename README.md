@@ -423,8 +423,10 @@ DDL 表操作提供 `Create(table, definition)`、`Alter(table, action)`、`Drop
 其他完整 DDL 语句可通过 `ExecuteDDL(sql)` 执行。这些接口默认启用，可用 `SetDDLEnabled(false)` 禁用、
 `IsDDLEnabled()` 查询状态；这些接口返回 `Sql::DbResult`，其中 DDL 被禁用时返回 `Disabled`，
 未连接返回 `NotConnected`，执行失败返回 `Failed`，成功返回 `Success`，参数非法返回 `InvalidParam`。
-表名会做标识符校验；`definition` 和 `action` 仍是 DDL SQL 片段，只能传入可信内容。这个开关不会限制
-`QueryNoReturn` 直接执行任意 SQL。
+表名会做标识符校验；`definition` 和 `action` 会先经过 `ValidateDDLFragment()` 安全检查，禁止 NUL、分号、
+`--` / `/* */` 注释和未闭合的引号/括号。`ExecuteDDL(sql)` 只允许单条语句，可带一个结尾分号，且不允许 SQL 注释。
+这些方法和 `ExecuteDDL()` 仍执行调用方提供的 DDL 语义，片段必须来自可信代码；`QueryNoReturn` 不受 DDL 开关和
+这些安全检查限制。
 
 MySQL 适配组件复用基类的通用 DDL 校验和 SQL 拼装逻辑，底层执行仍通过 MySQL 原生 `QueryNoReturn()` 的
 `mysql_real_query` 路径。基类通用示例：
@@ -455,7 +457,8 @@ conn.CreateAs("users_backup", "SELECT * FROM users", "ENGINE=InnoDB DEFAULT CHAR
 ```
 
 这两个接口仍调用基类 `ExecuteDDL()`，因此受 `SetDDLEnabled()` 开关控制，并保持相同的返回码与表结构刷新行为。
-`definition`、`tableOptions` 和 `selectSql` 会原样拼接到 SQL，必须来自可信代码，且片段无需以分号结尾。
+`definition` 和 `tableOptions` 会经过 `ValidateDDLFragment()`，`selectSql` 会经过 `ValidateSelectSql()`（必须为单条
+`SELECT` / `WITH` 查询）。它们仍按调用方内容拼接到 SQL，必须来自可信代码，且片段无需以分号结尾。
 `Alter(table, action)` 的 `action` 已经可以传入 MySQL 专属子句（如 `ENGINE=InnoDB`）；更复杂的完整 DDL 仍可使用
 `ExecuteDDL(sql)`。
 
@@ -471,13 +474,13 @@ conn.CreateAs("users_backup", "SELECT * FROM users", "TABLESPACE fastspace");
 ```
 
 `tableOptions` 可使用 PostgreSQL 的 `USING`、`WITH (...)`、`TABLESPACE ...` 等表级选项；CTAS 的
-`WITH [NO] DATA` 等完整语法可通过 `ExecuteDDL(sql)` 执行。上述接口同样受 DDL 开关控制，并保持相同的
-参数校验、返回码和表结构刷新行为。
+`WITH [NO] DATA` 等完整语法可通过 `ExecuteDDL(sql)` 执行。上述接口同样受 DDL 开关控制，并保持相同的参数校验、
+返回码和表结构刷新行为。
 
 PostgreSQL 表名支持 schema 限定形式，如 `analytics.users`。schema 级 DDL 提供：
 
-- `CreateSchema(schema, options = "")`：`options` 可传 `AUTHORIZATION myrole` 等片段。
-- `AlterSchema(schema, action)`：如 `RENAME TO archive`、`OWNER TO myrole`。
+- `CreateSchema(schema, options = "")`：`options` 只允许空或 `AUTHORIZATION <role>`。
+- `AlterSchema(schema, action)`：只允许 `RENAME TO <new_name>` 或 `OWNER TO <role>`。
 - `DropSchema(schema, cascade = false)`：`cascade=true` 时追加 `CASCADE`。
 
 ```cpp
@@ -487,7 +490,17 @@ conn.AlterSchema("analytics", "OWNER TO data_owner");
 conn.DropSchema("analytics", true);
 ```
 
-这些接口同样通过 `ExecuteDDL()` 执行，受 DDL 开关控制，并保持相同的返回码和表结构刷新行为。
+其中 `<role>` 可以是简单标识符或 `CURRENT_ROLE` / `CURRENT_USER` / `SESSION_USER`。这些接口同样受 DDL 开关控制，
+并保持相同的返回码和表结构刷新行为。`IF NOT EXISTS`、内嵌 schema_element 等完整语法可通过 `ExecuteDDL()` 执行
+（同样遵循单条语句和禁止 SQL 注释的检查）。
+
+DDL 安全检查方法也可单独调用：
+
+- `Sql::Connection::ValidateDDLFragment(fragment, allowEmpty = false)`：检查列定义、表选项、ALTER 动作等片段。
+- `Sql::Connection::ValidateSelectSql(sql)`：检查 CTAS 是否为单条 `SELECT` / `WITH` 查询。
+- `Sql::Connection::ValidateDDLStatement(sql)`：检查完整 DDL 是否为单条语句（允许一个结尾分号）。
+- `Sql::PostgreSQL::Connection::ValidateSchemaName()`、`ValidateSchemaOptions()`、`ValidateSchemaAction()`：
+  PostgreSQL schema 名、`AUTHORIZATION` 选项以及 `RENAME TO` / `OWNER TO` 动作的白名单校验。
 
 `Query(sql)` 默认允许直接执行裸 SQL，可用 `SetRawQueryEnabled(false)` 禁用、`IsRawQueryEnabled()` 查询状态；
 禁用时会返回 `ok=false`、`status=Sql::QueryStatus::Disabled` 且不执行 SQL。该开关作用于 `Query()` 以及接收原始

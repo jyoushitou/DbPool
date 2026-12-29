@@ -85,6 +85,20 @@ int main()
         {
             return Fail("MySQL DDL extensions should reject invalid parameters");
         }
+        if (ddlCapture.Create("users", "id INT; DROP TABLE users", "ENGINE=InnoDB") !=
+                Sql::DbResult::InvalidParam ||
+            ddlCapture.Create("users", "id INT -- comment", "ENGINE=InnoDB") !=
+                Sql::DbResult::InvalidParam ||
+            ddlCapture.Create("users", "id INT", "ENGINE=InnoDB; DROP TABLE users") !=
+                Sql::DbResult::InvalidParam ||
+            ddlCapture.CreateAs("copy", "DELETE FROM users", "") != Sql::DbResult::InvalidParam ||
+            ddlCapture.CreateAs("copy", "SELECT 1; DROP TABLE users", "") != Sql::DbResult::InvalidParam ||
+            ddlCapture.CreateAs("copy", "SELECT 1 -- comment", "") != Sql::DbResult::InvalidParam ||
+            ddlCapture.CreateAs("copy", "SELECT 1", "ENGINE=InnoDB -- comment") !=
+                Sql::DbResult::InvalidParam)
+        {
+            return Fail("MySQL DDL extensions should reject unsafe SQL fragments");
+        }
     }
 
     // 1) MySQL 单连接：不连库也能构造/析构，且状态正确
@@ -140,6 +154,13 @@ int main()
             conn.ExecuteDDL("") != Sql::DbResult::InvalidParam)
         {
             return Fail("DDL interfaces should reject invalid parameters with InvalidParam");
+        }
+        if (conn.Create("t", "id INTEGER; DROP TABLE t") != Sql::DbResult::InvalidParam ||
+            conn.Alter("t", "ADD COLUMN v INTEGER -- comment") != Sql::DbResult::InvalidParam ||
+            conn.ExecuteDDL("DROP TABLE t; DROP TABLE u;") != Sql::DbResult::InvalidParam ||
+            conn.ExecuteDDL("DROP TABLE t; -- comment") != Sql::DbResult::InvalidParam)
+        {
+            return Fail("base DDL interfaces should reject unsafe SQL fragments");
         }
         if (conn.Create("t", "", "ENGINE=InnoDB") != Sql::DbResult::InvalidParam ||
             conn.CreateAs("bad;table", "SELECT 1", "") != Sql::DbResult::InvalidParam ||

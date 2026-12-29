@@ -62,7 +62,7 @@ namespace Sql::PostgreSQL
         /// @param[in]  tableOptions 表级选项，如 "WITH (fillfactor=70) TABLESPACE fastspace"；可为空
         /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
         /// @warning    definition 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
-        /// @note       片段无需以分号结尾
+        /// @note       definition 与 tableOptions 会做 DDL 片段安全检查；片段无需以分号结尾
         DbResult Create(const std::string& table, const std::string& definition,
                         const std::string& tableOptions);
 
@@ -72,22 +72,26 @@ namespace Sql::PostgreSQL
         /// @param[in]  tableOptions 表级选项，如 "TABLESPACE fastspace"；可为空
         /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
         /// @warning    selectSql 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
-        /// @note       selectSql 无需以分号结尾
+        /// @note       selectSql 须为单条 SELECT/WITH 查询，tableOptions 会做 DDL 片段安全检查；
+        ///             片段无需以分号结尾
         DbResult CreateAs(const std::string& table, const std::string& selectSql,
                           const std::string& tableOptions = std::string());
 
         /// @brief      创建 PostgreSQL schema
         /// @param[in]  schema  schema 名，仅允许不带点号的简单标识符
-        /// @param[in]  options 可选 schema 选项，如 "AUTHORIZATION myrole"；可为空
+        /// @param[in]  options 可选的 "AUTHORIZATION <role>"；可为空
         /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
         /// @warning    options 会原样拼接到 SQL，必须来自可信代码
+        /// @note       仅允许空或 AUTHORIZATION <role>；IF NOT EXISTS、内嵌 schema_element 等完整语法
+        ///             请使用 ExecuteDDL
         DbResult CreateSchema(const std::string& schema, const std::string& options = std::string());
 
         /// @brief      修改 PostgreSQL schema
         /// @param[in]  schema schema 名，仅允许不带点号的简单标识符
-        /// @param[in]  action 修改动作，如 "RENAME TO archive" 或 "OWNER TO myrole"
+        /// @param[in]  action 修改动作，仅允许 "RENAME TO <new_name>" 或 "OWNER TO <role>"
         /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
         /// @warning    action 会原样拼接到 SQL，必须来自可信代码
+        /// @note       role 可为简单标识符或 CURRENT_ROLE / CURRENT_USER / SESSION_USER
         DbResult AlterSchema(const std::string& schema, const std::string& action);
 
         /// @brief      删除 PostgreSQL schema
@@ -96,6 +100,18 @@ namespace Sql::PostgreSQL
         /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
         /// @warning    CASCADE 会同时删除 schema 内的全部对象
         DbResult DropSchema(const std::string& schema, bool cascade = false);
+
+        /// @brief      检查 PostgreSQL schema 名是否合法
+        /// @return     true 合法；false 包含点号或非法字符
+        static bool ValidateSchemaName(const std::string& schema);
+
+        /// @brief      检查 CREATE SCHEMA 的 options 是否安全
+        /// @return     true 通过；false 不是空或 AUTHORIZATION <role>
+        static bool ValidateSchemaOptions(const std::string& options);
+
+        /// @brief      检查 ALTER SCHEMA 的 action 是否安全
+        /// @return     true 通过；false 不是 RENAME TO 或 OWNER TO 形式
+        static bool ValidateSchemaAction(const std::string& action);
 
         /// @brief      关闭连接（可重复调用）
         void DisConnect();
@@ -113,9 +129,6 @@ namespace Sql::PostgreSQL
     private:
         Connection(const Connection&) = delete;
         Connection& operator=(const Connection&) = delete;
-
-        /// @brief 校验 schema 名（不允许 schema.table 形式的点号）
-        static bool ValidateSchemaName(const std::string& schema);
 
         PGconn* conn = nullptr; ///< 底层 libpq 连接句柄
     };

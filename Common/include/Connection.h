@@ -177,6 +177,7 @@ namespace Sql
         /// @param[in]  definition 列定义与约束，如 "id INTEGER PRIMARY KEY, name TEXT"
         /// @return     操作结果（Success / Failed / Disabled / NotConnected / InvalidParam）
         /// @warning    definition 是 DDL SQL 片段，必须来自可信代码
+        /// @note       definition 会做 DDL 片段安全检查，禁止分号、`--` / `/* */` 注释和未闭合的引号/括号
         virtual DbResult Create(const std::string& table, const std::string& definition);
 
         /// @brief      修改表结构
@@ -184,6 +185,7 @@ namespace Sql
         /// @param[in]  action 修改动作，如 "ADD COLUMN age INTEGER"
         /// @return     操作结果（Success / Failed / Disabled / NotConnected / InvalidParam）
         /// @warning    action 是 DDL SQL 片段，必须来自可信代码
+        /// @note       action 会做 DDL 片段安全检查，禁止分号、`--` / `/* */` 注释和未闭合的引号/括号
         virtual DbResult Alter(const std::string& table, const std::string& action);
 
         /// @brief      删除表
@@ -195,15 +197,33 @@ namespace Sql
         /// @brief      执行 DDL 语句（CREATE / ALTER / DROP / TRUNCATE 等）
         /// @param[in]  sql 完整 DDL SQL
         /// @return     操作结果（Success / Failed / Disabled / NotConnected / InvalidParam）
-        /// @note       仅在 DDL 已启用时执行；QueryNoReturn 不受该开关限制
+        /// @note       仅允许单条语句，可带一个结尾分号；禁止 `--` / `/* */` 注释。仅在 DDL 已启用时执行；
+        ///             QueryNoReturn 不受这些限制
         virtual DbResult ExecuteDDL(const std::string& sql);
 
-        /// @brief      设置是否允许通过 ExecuteDDL 执行 DDL
+        /// @brief      设置是否允许执行 DDL 接口
         /// @param[in]  enabled true 允许；false 禁止
         void SetDDLEnabled(bool enabled) noexcept;
 
         /// @brief      DDL 接口当前是否可用
         bool IsDDLEnabled() const noexcept;
+
+        /// @brief      检查 DDL 片段是否安全
+        /// @param[in]  fragment  待检查的 SQL 片段（如列定义、表选项、ALTER 动作）
+        /// @param[in]  allowEmpty 是否允许空片段
+        /// @return     true 通过；false 包含 NUL、分号、`--` / `/* */` 注释，或引号/括号未闭合
+        /// @note       引号包裹的字符串和标识符中的分号/注释字符不参与判断
+        static bool ValidateDDLFragment(const std::string& fragment, bool allowEmpty = false);
+
+        /// @brief      检查 CTAS 的 SELECT 片段是否安全
+        /// @param[in]  sql 查询 SQL，须以 SELECT 或 WITH 开头
+        /// @return     true 通过；false 不是单条 SELECT/WITH 查询或包含危险片段
+        static bool ValidateSelectSql(const std::string& sql);
+
+        /// @brief      检查完整 DDL 语句是否安全
+        /// @param[in]  sql 完整 SQL，可带一个结尾分号
+        /// @return     true 通过；false 包含多条语句、`--` / `/* */` 注释或未闭合的引号/括号
+        static bool ValidateDDLStatement(const std::string& sql);
 
         /// @brief      获取连接类型
         /// @return     true 临时连接；false 常驻连接
@@ -279,7 +299,7 @@ namespace Sql
         std::vector<QueryTable> tableStructures; ///< 当前数据库下所有表的结构
 
     private:
-        bool ddlEnabled_ = true;      ///< 是否允许通过 ExecuteDDL 执行 DDL
+        bool ddlEnabled_ = true;      ///< 是否允许执行 DDL 接口
         bool rawQueryEnabled_ = true; ///< 是否允许直接使用 Query 执行裸 SQL
         bool forcePaginationEnabled_ = false; ///< 是否强制 Select 查询辅助接口携带分页参数
     };

@@ -84,7 +84,7 @@ namespace Sql::MySQL
         /// @param[in]  tableOptions 表级选项，如 "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"；可为空
         /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
         /// @warning    definition 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
-        /// @note       片段无需以分号结尾
+        /// @note       definition 与 tableOptions 会做 DDL 片段安全检查；片段无需以分号结尾
         DbResult Create(const std::string& table, const std::string& definition,
                         const std::string& tableOptions);
 
@@ -94,7 +94,8 @@ namespace Sql::MySQL
         /// @param[in]  tableOptions 表级选项，如 "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"；可为空
         /// @return     Success / Failed / Disabled / NotConnected / InvalidParam
         /// @warning    selectSql 与 tableOptions 会原样拼接到 SQL，必须来自可信代码
-        /// @note       selectSql 无需以分号结尾
+        /// @note       selectSql 须为单条 SELECT/WITH 查询，tableOptions 会做 DDL 片段安全检查；
+        ///             片段无需以分号结尾
         DbResult CreateAs(const std::string& table, const std::string& selectSql,
                           const std::string& tableOptions = std::string());
 

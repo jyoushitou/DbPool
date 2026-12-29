@@ -6,8 +6,10 @@
 
 #include "PostgreSQL_Connection.h"
 
+#include <cstring>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace Sql::PostgreSQL
 {
@@ -24,10 +26,57 @@ namespace Sql::PostgreSQL
             return message != nullptr ? std::string(message) : std::string();
         }
 
-        /// @brief 字符串是否包含 NUL 字节
-        bool ContainsNull(const std::string& value)
+        /// @brief 是否为 SQL 空白字符
+        bool IsTokenWhitespace(char c)
         {
-            return value.find('\0') != std::string::npos;
+            return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+        }
+
+        /// @brief 不区分大小写比较完整 token
+        bool EqualsIgnoreCaseToken(const std::string& value, const char* expected)
+        {
+            const std::size_t length = std::strlen(expected);
+            if (value.size() != length)
+            {
+                return false;
+            }
+            for (std::size_t i = 0; i < length; ++i)
+            {
+                char c = value[i];
+                if (c >= 'A' && c <= 'Z')
+                {
+                    c = static_cast<char>(c - 'A' + 'a');
+                }
+                if (c != expected[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// @brief 按空白拆分 SQL 片段
+        void SplitTokens(const std::string& text, std::vector<std::string>& tokens)
+        {
+            tokens.clear();
+            std::size_t index = 0;
+            while (index < text.size())
+            {
+                while (index < text.size() && IsTokenWhitespace(text[index]))
+                {
+                    ++index;
+                }
+                if (index >= text.size())
+                {
+                    break;
+                }
+                const std::size_t begin = index;
+                while (index < text.size() && !IsTokenWhitespace(text[index]))
+                {
+                    ++index;
+                }
+                tokens.emplace_back(text, begin, index - begin);
+            }
         }
 
         /// @brief 将 PostgreSQL 内置类型 OID 映射为通用数据类型枚举
@@ -348,12 +397,49 @@ namespace Sql::PostgreSQL
         return schema.find('.') == std::string::npos && ValidateIdentifier(schema);
     }
 
+    bool Connection::ValidateSchemaOptions(const std::string& options)
+    {
+        if (!ValidateDDLFragment(options, true))
+        {
+            return false;
+        }
+
+        std::vector<std::string> tokens;
+        SplitTokens(options, tokens);
+        if (tokens.empty())
+        {
+            return true;
+        }
+        return tokens.size() == 2 && EqualsIgnoreCaseToken(tokens[0], "authorization") &&
+               ValidateSchemaName(tokens[1]);
+    }
+
+    bool Connection::ValidateSchemaAction(const std::string& action)
+    {
+        if (!ValidateDDLFragment(action))
+        {
+            return false;
+        }
+
+        std::vector<std::string> tokens;
+        SplitTokens(action, tokens);
+        if (tokens.size() != 3 || !EqualsIgnoreCaseToken(tokens[1], "to"))
+        {
+            return false;
+        }
+        if (!EqualsIgnoreCaseToken(tokens[0], "rename") && !EqualsIgnoreCaseToken(tokens[0], "owner"))
+        {
+            return false;
+        }
+        return ValidateSchemaName(tokens[2]);
+    }
+
     /// @brief      创建表并追加 PostgreSQL 表级选项
     DbResult Connection::Create(const std::string& table, const std::string& definition,
                                 const std::string& tableOptions)
     {
-        if (!ValidateIdentifier(table) || definition.empty() || ContainsNull(definition) ||
-            ContainsNull(tableOptions))
+        if (!ValidateIdentifier(table) || !ValidateDDLFragment(definition) ||
+            !ValidateDDLFragment(tableOptions, true))
         {
             return DbResult::InvalidParam;
         }
@@ -378,8 +464,8 @@ namespace Sql::PostgreSQL
     DbResult Connection::CreateAs(const std::string& table, const std::string& selectSql,
                                   const std::string& tableOptions)
     {
-        if (!ValidateIdentifier(table) || selectSql.empty() || ContainsNull(selectSql) ||
-            ContainsNull(tableOptions))
+        if (!ValidateIdentifier(table) || !ValidateSelectSql(selectSql) ||
+            !ValidateDDLFragment(tableOptions, true))
         {
             return DbResult::InvalidParam;
         }
@@ -402,7 +488,7 @@ namespace Sql::PostgreSQL
     /// @brief      创建 PostgreSQL schema
     DbResult Connection::CreateSchema(const std::string& schema, const std::string& options)
     {
-        if (!ValidateSchemaName(schema) || ContainsNull(options))
+        if (!ValidateSchemaName(schema) || !ValidateSchemaOptions(options))
         {
             return DbResult::InvalidParam;
         }
@@ -423,7 +509,7 @@ namespace Sql::PostgreSQL
     /// @brief      修改 PostgreSQL schema
     DbResult Connection::AlterSchema(const std::string& schema, const std::string& action)
     {
-        if (!ValidateSchemaName(schema) || action.empty() || ContainsNull(action))
+        if (!ValidateSchemaName(schema) || !ValidateSchemaAction(action))
         {
             return DbResult::InvalidParam;
         }

@@ -97,6 +97,42 @@ int main()
     config.busyTimeoutMs = 3000;
     config.foreignKeys = true;
 
+    if (!Sql::Connection::ValidateDDLFragment("id INTEGER PRIMARY KEY") ||
+        !Sql::Connection::ValidateDDLFragment("name TEXT DEFAULT 'a;b'") ||
+        !Sql::Connection::ValidateDDLFragment("name TEXT DEFAULT '-- /* */'") ||
+        !Sql::Connection::ValidateDDLFragment("payload TEXT DEFAULT $$a;b$$") ||
+        Sql::Connection::ValidateDDLFragment("") ||
+        !Sql::Connection::ValidateDDLFragment("", true) ||
+        Sql::Connection::ValidateDDLFragment("id INTEGER; DROP TABLE users") ||
+        Sql::Connection::ValidateDDLFragment("id INTEGER -- comment") ||
+        Sql::Connection::ValidateDDLFragment("id INTEGER /* comment */") ||
+        Sql::Connection::ValidateDDLFragment("id INTEGER (") ||
+        Sql::Connection::ValidateDDLFragment("id INTEGER 'unterminated"))
+    {
+        return Fail("ValidateDDLFragment() returned unexpected result");
+    }
+    if (!Sql::Connection::ValidateSelectSql("SELECT * FROM users") ||
+        !Sql::Connection::ValidateSelectSql("  WITH x AS (SELECT 1) SELECT * FROM x") ||
+        !Sql::Connection::ValidateSelectSql("SELECT '--x;' AS value") ||
+        Sql::Connection::ValidateSelectSql("UPDATE users SET name = 'x'") ||
+        Sql::Connection::ValidateSelectSql("DELETE FROM users") ||
+        Sql::Connection::ValidateSelectSql("SELECT 1; DROP TABLE users") ||
+        Sql::Connection::ValidateSelectSql("SELECT 1 -- tail") ||
+        Sql::Connection::ValidateSelectSql(""))
+    {
+        return Fail("ValidateSelectSql() returned unexpected result");
+    }
+    if (!Sql::Connection::ValidateDDLStatement("DROP TABLE users;") ||
+        !Sql::Connection::ValidateDDLStatement("CREATE TABLE users (id INTEGER)") ||
+        !Sql::Connection::ValidateDDLStatement("CREATE TABLE users (id INTEGER);   ") ||
+        Sql::Connection::ValidateDDLStatement("DROP TABLE users; DROP TABLE other;") ||
+        Sql::Connection::ValidateDDLStatement("DROP TABLE users; -- comment") ||
+        Sql::Connection::ValidateDDLStatement(";") ||
+        Sql::Connection::ValidateDDLStatement(""))
+    {
+        return Fail("ValidateDDLStatement() returned unexpected result");
+    }
+
     Sql::SQLite::Connection conn(true);
     if (!conn.Connect(config))
     {
@@ -111,6 +147,12 @@ int main()
             "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, score INTEGER);"))
     {
         return Fail("CREATE TABLE failed");
+    }
+    if (conn.Create("users", "id INTEGER; DROP TABLE users") != Sql::DbResult::InvalidParam ||
+        conn.Alter("users", "ADD COLUMN tmp INTEGER -- comment") != Sql::DbResult::InvalidParam ||
+        conn.ExecuteDDL("DROP TABLE users; DROP TABLE other;") != Sql::DbResult::InvalidParam)
+    {
+        return Fail("DDL methods did not reject unsafe SQL fragments");
     }
     if (!conn.QueryNoReturn("INSERT INTO users (name, score) VALUES ('alice', 10);") || conn.Changes() != 1)
     {

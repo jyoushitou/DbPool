@@ -256,6 +256,270 @@ namespace Sql
             return ok ? DbResult::Success : DbResult::Failed;
         }
 
+        /// @brief SQL 空白字符
+        bool IsSqlWhitespace(char c)
+        {
+            return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+        }
+
+        /// @brief SQL 标识符字符（用于关键字边界和 dollar-quote 判断）
+        bool IsSqlIdentifierPart(char c)
+        {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '_';
+        }
+
+        /// @brief 跳过 SQL 空白字符
+        std::size_t SkipSqlWhitespace(const std::string& sql, std::size_t index)
+        {
+            while (index < sql.size() && IsSqlWhitespace(sql[index]))
+            {
+                ++index;
+            }
+            return index;
+        }
+
+        /// @brief 判断位置 index 处是否为指定 SQL 关键字（不区分大小写，要求完整单词）
+        bool HasSqlKeywordAt(const std::string& sql, std::size_t index, const char* keyword)
+        {
+            const std::size_t length = std::strlen(keyword);
+            if (index > sql.size() || sql.size() - index < length)
+            {
+                return false;
+            }
+            for (std::size_t i = 0; i < length; ++i)
+            {
+                char c = sql[index + i];
+                if (c >= 'A' && c <= 'Z')
+                {
+                    c = static_cast<char>(c - 'A' + 'a');
+                }
+                if (c != keyword[i])
+                {
+                    return false;
+                }
+            }
+            return index + length == sql.size() || !IsSqlIdentifierPart(sql[index + length]);
+        }
+
+        /// @brief 尝试解析 PostgreSQL dollar-quote 起始标记
+        bool ParseDollarQuoteDelimiter(const std::string& sql, std::size_t index, std::string& delimiter)
+        {
+            if (index >= sql.size() || sql[index] != '$' ||
+                (index > 0 && IsSqlIdentifierPart(sql[index - 1])))
+            {
+                return false;
+            }
+
+            std::size_t cursor = index + 1;
+            if (cursor < sql.size() && sql[cursor] != '$')
+            {
+                const char first = sql[cursor];
+                if (!((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z') || first == '_'))
+                {
+                    return false;
+                }
+                ++cursor;
+                while (cursor < sql.size() && IsSqlIdentifierPart(sql[cursor]))
+                {
+                    ++cursor;
+                }
+                if (cursor >= sql.size() || sql[cursor] != '$')
+                {
+                    return false;
+                }
+            }
+            if (cursor >= sql.size() || sql[cursor] != '$')
+            {
+                return false;
+            }
+
+            delimiter.assign(sql, index, cursor - index + 1);
+            return true;
+        }
+
+        /// @brief 扫描 SQL 是否包含越出片段边界的语法
+        bool ScanSqlSafety(const std::string& sql, bool allowTrailingSemicolon, bool allowEmpty)
+        {
+            if (sql.find('\0') != std::string::npos)
+            {
+                return false;
+            }
+
+            enum class QuoteMode
+            {
+                None,
+                Single,
+                Double,
+                Backtick,
+                Bracket,
+                Dollar
+            };
+
+            QuoteMode mode = QuoteMode::None;
+            std::string dollarDelimiter;
+            std::size_t parenDepth = 0;
+            bool hasContent = false;
+            bool terminated = false;
+
+            for (std::size_t i = 0; i < sql.size(); ++i)
+            {
+                const char c = sql[i];
+                if (terminated)
+                {
+                    if (!IsSqlWhitespace(c))
+                    {
+                        return false;
+                    }
+                    continue;
+                }
+
+                if (mode == QuoteMode::Single)
+                {
+                    if (c == '\'')
+                    {
+                        if (i + 1 < sql.size() && sql[i + 1] == '\'')
+                        {
+                            ++i;
+                        }
+                        else
+                        {
+                            mode = QuoteMode::None;
+                        }
+                    }
+                    continue;
+                }
+                if (mode == QuoteMode::Double)
+                {
+                    if (c == '"')
+                    {
+                        if (i + 1 < sql.size() && sql[i + 1] == '"')
+                        {
+                            ++i;
+                        }
+                        else
+                        {
+                            mode = QuoteMode::None;
+                        }
+                    }
+                    continue;
+                }
+                if (mode == QuoteMode::Backtick)
+                {
+                    if (c == '`')
+                    {
+                        if (i + 1 < sql.size() && sql[i + 1] == '`')
+                        {
+                            ++i;
+                        }
+                        else
+                        {
+                            mode = QuoteMode::None;
+                        }
+                    }
+                    continue;
+                }
+                if (mode == QuoteMode::Bracket)
+                {
+                    if (c == ']')
+                    {
+                        if (i + 1 < sql.size() && sql[i + 1] == ']')
+                        {
+                            ++i;
+                        }
+                        else
+                        {
+                            mode = QuoteMode::None;
+                        }
+                    }
+                    continue;
+                }
+                if (mode == QuoteMode::Dollar)
+                {
+                    if (i + dollarDelimiter.size() <= sql.size() &&
+                        sql.compare(i, dollarDelimiter.size(), dollarDelimiter) == 0)
+                    {
+                        i += dollarDelimiter.size() - 1;
+                        mode = QuoteMode::None;
+                    }
+                    continue;
+                }
+
+                if (IsSqlWhitespace(c))
+                {
+                    continue;
+                }
+                if (c == ';')
+                {
+                    if (!allowTrailingSemicolon || !hasContent || parenDepth != 0 ||
+                        SkipSqlWhitespace(sql, i + 1) != sql.size())
+                    {
+                        return false;
+                    }
+                    terminated = true;
+                    continue;
+                }
+
+                hasContent = true;
+                if (c == '\'')
+                {
+                    mode = QuoteMode::Single;
+                    continue;
+                }
+                if (c == '"')
+                {
+                    mode = QuoteMode::Double;
+                    continue;
+                }
+                if (c == '`')
+                {
+                    mode = QuoteMode::Backtick;
+                    continue;
+                }
+                if (c == '[')
+                {
+                    mode = QuoteMode::Bracket;
+                    continue;
+                }
+                if ((c == '-' && i + 1 < sql.size() && sql[i + 1] == '-') ||
+                    (c == '/' && i + 1 < sql.size() && sql[i + 1] == '*') ||
+                    (c == '*' && i + 1 < sql.size() && sql[i + 1] == '/'))
+                {
+                    return false;
+                }
+                if (c == '(')
+                {
+                    ++parenDepth;
+                    continue;
+                }
+                if (c == ')')
+                {
+                    if (parenDepth == 0)
+                    {
+                        return false;
+                    }
+                    --parenDepth;
+                    continue;
+                }
+                if (c == '$')
+                {
+                    std::string delimiter;
+                    if (ParseDollarQuoteDelimiter(sql, i, delimiter))
+                    {
+                        dollarDelimiter = std::move(delimiter);
+                        mode = QuoteMode::Dollar;
+                        i += dollarDelimiter.size() - 1;
+                    }
+                }
+            }
+
+            if (mode != QuoteMode::None || parenDepth != 0)
+            {
+                return false;
+            }
+            return hasContent || allowEmpty;
+        }
+
     } // namespace
 
     bool Connection::ValidateIdentifier(const std::string& name)
@@ -333,6 +597,27 @@ namespace Sql
         }
 
         return true;
+    }
+
+    bool Connection::ValidateDDLFragment(const std::string& fragment, bool allowEmpty)
+    {
+        return ScanSqlSafety(fragment, false, allowEmpty);
+    }
+
+    bool Connection::ValidateSelectSql(const std::string& sql)
+    {
+        if (!ScanSqlSafety(sql, false, false))
+        {
+            return false;
+        }
+
+        const std::size_t start = SkipSqlWhitespace(sql, 0);
+        return HasSqlKeywordAt(sql, start, "select") || HasSqlKeywordAt(sql, start, "with");
+    }
+
+    bool Connection::ValidateDDLStatement(const std::string& sql)
+    {
+        return ScanSqlSafety(sql, true, false);
     }
 
     DbResult Connection::BuildConditionsSql(const std::vector<DbCondition>& conditions, std::string& out) const
@@ -981,7 +1266,7 @@ namespace Sql
 
     DbResult Connection::Create(const std::string& table, const std::string& definition)
     {
-        if (!ValidateIdentifier(table) || definition.empty() || ContainsNull(definition))
+        if (!ValidateIdentifier(table) || !ValidateDDLFragment(definition))
         {
             return DbResult::InvalidParam;
         }
@@ -991,7 +1276,7 @@ namespace Sql
 
     DbResult Connection::Alter(const std::string& table, const std::string& action)
     {
-        if (!ValidateIdentifier(table) || action.empty() || ContainsNull(action))
+        if (!ValidateIdentifier(table) || !ValidateDDLFragment(action))
         {
             return DbResult::InvalidParam;
         }
@@ -1017,7 +1302,7 @@ namespace Sql
             return DbResult::Disabled;
         }
 
-        if (sql.empty() || ContainsNull(sql))
+        if (!ValidateDDLStatement(sql))
         {
             return DbResult::InvalidParam;
         }
