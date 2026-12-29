@@ -42,7 +42,7 @@ namespace Sql::MySQL
     /// @class       Connection
     /// @brief       单条 MySQL 连接
     /// @details     封装 MySQL C API：建连、断连、Ping、通用 Query 与常用增删改查
-    /// @note        由 Sql::DbPool 通过连接工厂创建与保管，业务方通过连接池借出使用
+        /// @note        由 Sql::DbPool 按连接类型模板创建与保管，业务方通过连接池借出使用
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
     class Connection : public Sql::Connection
     {

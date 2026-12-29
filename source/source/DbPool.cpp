@@ -17,12 +17,14 @@
 
 namespace Sql
 {
+    /// @brief 首次调用时构造连接池单例（C++11 局部静态初始化线程安全）
     DbPool& DbPool::Instance()
     {
         static DbPool instance;
         return instance;
     }
 
+    /// @brief 析构时停止监控，并在锁外关闭空闲连接及仍存活的借出连接
     DbPool::~DbPool()
     {
         StopMonitor();
@@ -30,6 +32,7 @@ namespace Sql
         {
             monitorThread_.join();
         }
+        // 在锁内只收集连接，锁外执行 Close，避免在持锁期间调用可能较慢的后端关闭逻辑
         std::vector<std::shared_ptr<Connection>> closing;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -62,11 +65,13 @@ namespace Sql
         }
     }
 
-    bool DbPool::init(const DbPoolConfig& config, Factory factory)
+    /// @brief 校验配置并预创建连接，成功后保存连接创建函数并启动监控线程
+    bool DbPool::initImpl(const DbPoolConfig& config, ConnectionCreator creator)
     {
-        if (!factory)
+        // 模板 init 一定会传入连接创建函数，这里防御空函数调用
+        if (!creator)
         {
-            Utils::Out::Release::outErr("连接池初始化失败：连接工厂为空");
+            Utils::Out::Release::outErr("连接池初始化失败：连接创建函数为空");
             return false;
         }
 
@@ -77,6 +82,7 @@ namespace Sql
             return false;
         }
 
+        // shutdown 会 join 监控线程；线程仍可 join 说明连接池正在使用中
         if (monitorThread_.joinable())
         {
             Utils::Out::Release::outErr("连接池已经初始化，请先调用 shutdown()");
@@ -85,6 +91,7 @@ namespace Sql
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            // 清理调用方已释放但尚未归还的失效借出记录，避免阻止重新初始化
             PurgeExpiredConnectionsLocked();
             if (!idleQueue_.empty() || !leasedConnections_.empty())
             {
@@ -93,15 +100,17 @@ namespace Sql
             }
         }
 
+        // 先在锁外创建全部常驻连接，避免连接耗时操作阻塞其他线程
         std::vector<std::shared_ptr<Connection>> created;
         created.reserve(static_cast<size_t>(config.initSize));
         for (int i = 0; i < config.initSize; ++i)
         {
-            std::shared_ptr<Connection> conn(factory(false));
+            std::shared_ptr<Connection> conn = creator(false);
             if (!conn)
             {
+                // 单条预创建连接失败时重试一次
                 Utils::Out::Release::outErr("创建连接失败，准备重试一次");
-                conn.reset(factory(false));
+                conn = creator(false);
             }
 
             if (!conn)
@@ -113,9 +122,10 @@ namespace Sql
             created.push_back(std::move(conn));
         }
 
+        // 全部创建成功后再一次性切换连接池状态
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            factory_ = std::move(factory);
+            connectionCreator_ = std::move(creator);
             config_ = config;
             for (std::shared_ptr<Connection>& conn : created)
             {
@@ -129,22 +139,27 @@ namespace Sql
         return true;
     }
 
+    /// @brief 取出空闲连接或创建临时连接，并将连接登记为 weak_ptr 借出记录
     std::shared_ptr<Connection> DbPool::GetConnection()
     {
         std::unique_lock<std::mutex> lock(mutex_);
+        // 释放已过期连接的计数名额
         PurgeExpiredConnectionsLocked();
 
         if (!idleQueue_.empty())
         {
+            // 空闲队列强持有的 shared_ptr 移交给调用方，池内改为 weak_ptr 跟踪
             std::shared_ptr<Connection> conn = std::move(idleQueue_.front());
             idleQueue_.pop();
             leasedConnections_.insert_or_assign(conn.get(), std::weak_ptr<Connection>(conn));
             return conn;
         }
 
-        if (factory_ && idleQueue_.size() + leasedConnections_.size() < static_cast<size_t>(config_.maxSize))
+        // 没有空闲连接且未达到上限时，按初始化时绑定的类型和配置创建临时连接
+        if (connectionCreator_ &&
+            idleQueue_.size() + leasedConnections_.size() < static_cast<size_t>(config_.maxSize))
         {
-            std::shared_ptr<Connection> conn(factory_(true));
+            std::shared_ptr<Connection> conn = connectionCreator_(true);
             if (conn)
             {
                 leasedConnections_.insert_or_assign(conn.get(), std::weak_ptr<Connection>(conn));
@@ -155,6 +170,7 @@ namespace Sql
         return nullptr;
     }
 
+    /// @brief 移除弱引用已失效的借出记录（调用方必须持有 mutex_）
     void DbPool::PurgeExpiredConnectionsLocked()
     {
         for (auto it = leasedConnections_.begin(); it != leasedConnections_.end();)
@@ -170,9 +186,11 @@ namespace Sql
         }
     }
 
+    /// @brief 校验借出记录、检查连接可用性，并归还到空闲队列或交给等待者
     void DbPool::ReConnection(std::shared_ptr<Connection> conn)
     {
         if (!conn)
+        // 只允许归还本池当前借出的连接，防止把其他连接错误放入空闲队列
         {
             Utils::Out::Release::outErr("归还了空连接");
             return;
@@ -187,17 +205,20 @@ namespace Sql
             }
         }
 
+        // Ping 在锁外执行，避免网络/驱动检查阻塞连接池其他操作
         if (!conn->Ping())
         {
             Utils::Out::Release::outMsg("归还的连接不可用，准备销毁并重建");
             const bool tempConnect = conn->GetTempConnect();
 
+            // 移除旧连接记录并用同一套类型和配置重建替代连接
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 leasedConnections_.erase(conn.get());
                 conn.reset();
 
-                std::shared_ptr<Connection> replacement(factory_ ? factory_(tempConnect) : nullptr);
+                std::shared_ptr<Connection> replacement =
+                    connectionCreator_ ? connectionCreator_(tempConnect) : nullptr;
                 if (!replacement)
                 {
                     Utils::Out::Release::outErr("归还的连接重连失败");
@@ -208,6 +229,7 @@ namespace Sql
             }
         }
 
+        // 在锁内决定是交接给等待者还是放回空闲队列
         WaitCallback cb;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -224,6 +246,7 @@ namespace Sql
             }
             else
             {
+                // 空闲计时从归还池的这一刻开始，监控线程据此计算空闲超时
                 conn->SetUpdateLastTime();
                 leasedConnections_.erase(it);
                 idleQueue_.push(std::move(conn));
@@ -237,6 +260,7 @@ namespace Sql
         }
     }
 
+    /// @brief 有空闲连接时立即交付，否则将回调放入等待队列
     bool DbPool::WaitForConnection(WaitCallback cb)
     {
         if (!cb)
@@ -247,6 +271,7 @@ namespace Sql
         std::shared_ptr<Connection> conn;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            // 清理因调用方放弃借出连接而产生的失效记录
             PurgeExpiredConnectionsLocked();
 
             if (!idleQueue_.empty())
@@ -263,21 +288,25 @@ namespace Sql
                     return false;
                 }
 
+                // 当前无空闲连接，仅排队回调，等待后续 ReConnection 唤醒
                 waitQueue_.push(std::move(cb));
                 return true;
             }
         }
 
+        // 回调在锁外执行，由回调负责最终归还这个 shared_ptr
         cb(std::move(conn));
         return true;
     }
 
+    /// @brief 读取当前等待队列长度
     size_t DbPool::WaitQueueSize()
     {
         std::lock_guard<std::mutex> lock(mutex_);
         return waitQueue_.size();
     }
 
+    /// @brief 设置停止标志并唤醒监控线程，不等待其退出
     void DbPool::StopMonitor()
     {
         {
@@ -287,6 +316,7 @@ namespace Sql
         monitorCv_.notify_all();
     }
 
+    /// @brief 停止监控并释放空闲连接；存在借出连接时返回 false
     bool DbPool::shutdown()
     {
         StopMonitor();
@@ -295,6 +325,7 @@ namespace Sql
             monitorThread_.join();
         }
 
+        // 监控线程已退出，此时可以安全释放全部空闲连接
         std::lock_guard<std::mutex> lock(mutex_);
         while (!idleQueue_.empty())
         {
@@ -306,6 +337,7 @@ namespace Sql
             waitQueue_.pop();
         }
 
+        // 调用方已释放但未 ReConnection 的借出记录不算活跃借出
         PurgeExpiredConnectionsLocked();
         if (!leasedConnections_.empty())
         {
@@ -317,11 +349,13 @@ namespace Sql
         return true;
     }
 
+    /// @brief 周期巡检空闲队列并回收超时临时连接，同时清理失效借出记录
     void DbPool::MonitorLoop()
     {
         std::unique_lock<std::mutex> lock(mutex_);
         while (!stop_.load())
         {
+            // 巡检间隔为超时时间的 1/3，并限制在 5~60 秒之间
             const int interval = std::max(5, std::min(60, config_.idleTimeoutSeconds / 3));
             monitorCv_.wait_for(lock, std::chrono::seconds(interval), [this]() { return stop_.load(); });
 
@@ -330,13 +364,15 @@ namespace Sql
                 break;
             }
 
+            // 本轮只检查进入循环时已有的空闲连接，避免持续有连接归还导致循环不结束
             const size_t count = idleQueue_.size();
             for (size_t i = 0; i < count; ++i)
             {
                 std::shared_ptr<Connection> conn = std::move(idleQueue_.front());
                 idleQueue_.pop();
 
-            if (conn->GetTempConnect() && config_.idleTimeoutSeconds < conn->GetIdleSeconds())
+                // 临时连接空闲超时：离开作用域时释放 shared_ptr，由连接析构函数关闭底层句柄
+                if (conn->GetTempConnect() && config_.idleTimeoutSeconds < conn->GetIdleSeconds())
                 {
                     continue;
                 }

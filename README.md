@@ -17,7 +17,7 @@
 ## 📖 概述
 
 DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封装**和一个以 `Connection` 为抽象、
-通过连接工厂接入具体后端的**通用连接池 `DbPool`**，只对数据库官方 C API 做薄封装：
+通过连接类型模板参数接入具体后端的**通用连接池 `DbPool`**，只对数据库官方 C API 做薄封装：
 
 - **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `Connection`、`ConnectionConfig`、`QueryResult`、
   `QueryTable`、`DbPoolConfig` 等公共接口与类型，不依赖任何数据库客户端；
@@ -35,7 +35,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   `Sql::SQLServer::Connection`，直接调用 MySQL C API / SQLite3 C API / libpq C API /
   ODBC C API 建立连接并执行 SQL。
 - **通用连接池**（`source/include/DbPool.h` / `source/source/DbPool.cpp`）：`Sql::DbPool` 完成预创建、
-  等待队列、空闲回收与 Ping 失败重建；`init(config, factory)` 的连接工厂用来创建各后端 `Connection`，
+  等待队列、空闲回收与 Ping 失败重建；`init<TConnection>(poolConfig, connectionConfig)` 指定后端连接类型和配置，
   连接池采用懒汉单例，空闲连接由池强持有，借出期间只保存 `weak_ptr`，并通过 `GetConnection()` 返回 `shared_ptr`。
 - **RPC 微服务**（`source/`）：使用 `Sql::DbPool` 创建连接池，通过 MySQL 适配组件提供连接，经 TCP + Protobuf 提供服务。
 
@@ -64,7 +64,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 
 ## ✨ 功能特性
 
-- 🗄️ **通用连接池 DbPool** — 以 `Connection` 和连接工厂为接口，完成预创建、等待队列限流、空闲回收与 Ping 失败重建
+- 🗄️ **通用连接池 DbPool** — 以 `Connection` 和模板连接类型为接口，完成预创建、等待队列限流、空闲回收与 Ping 失败重建
 - 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
 - 🔌 **通用单连接接口** — `Connection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
@@ -569,7 +569,8 @@ SQL 片段的 `Select`、
 ### 通用连接池用法
 
 `Sql::DbPool` 不绑定具体数据库，并采用懒汉单例模式：首次调用 `Instance()` 时创建全进程唯一的连接池实例，
-不能自行构造或拷贝。通过 `init(config, factory)` 传入连接工厂即可接入任意适配组件的连接，下面以 MySQL 为例
+不能自行构造或拷贝。通过 `init<TConnection>(poolConfig, connectionConfig)` 指定连接类型和连接配置即可接入
+任意适配组件的连接，下面以 MySQL 为例
 （其他适配组件同理，只需替换连接类型和配置）：
 
 ```cpp
@@ -592,16 +593,7 @@ poolConfig.idleTimeoutSeconds = 60;
 poolConfig.waitQueueMax = 100;
 
 Sql::DbPool& pool = Sql::DbPool::Instance();
-if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::Connection*
-    {
-        auto* conn = new Sql::MySQL::Connection(tempConnect);
-        if (!conn->Connect(connectionConfig))
-        {
-            delete conn;
-            return nullptr;
-        }
-        return conn;
-    }))
+if (pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig))
 {
     std::shared_ptr<Sql::Connection> conn = pool.GetConnection();
     if (conn != nullptr)
@@ -613,8 +605,12 @@ if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::Connectio
 }
 ```
 
-连接工厂仍返回裸指针，其所有权交给 `DbPool`；连接池会在接管时用 `shared_ptr` 管理，工厂不要同时把该指针交给其他
-`shared_ptr`。连接池对连接的所有权分为两种情况：
+`init<TConnection>()` 要求 `TConnection` 继承 `Sql::Connection`、支持 `Connection(bool)` 构造，并提供
+`bool Connect(const TConfig&)`；调用处需要包含对应适配组件的头文件。连接池内部通过
+`std::make_shared<TConnection>(tempConnect)` 创建连接并调用 `Connect(connectionConfig)`，同时保存
+`connectionConfig` 的副本，供后续临时扩容和 Ping 失败重建使用。
+
+连接池对连接的所有权分为两种情况：
 
 - 空闲连接保存在池内，由池通过 `shared_ptr` 强持有，可用于复用。
 - `GetConnection()` 将空闲连接移出空闲队列并返回 `shared_ptr`；借出期间池只在 `leasedConnections_` 中保存
@@ -679,7 +675,8 @@ if (leased != nullptr)
 ### DbPool 核心流程
 
 MySQL / SQLite / PostgreSQL / SQL Server 适配组件都只提供单连接对象；通过
-`Sql::DbPool::Instance()` 获取懒汉单例后，通过 `init(config, factory)` 传入连接工厂即可复用通用连接池。
+`Sql::DbPool::Instance()` 获取懒汉单例后，通过 `init<TConnection>(poolConfig, connectionConfig)` 指定连接类型
+和配置即可复用通用连接池。
 
 ```
 获取连接 GetConnection() -> shared_ptr<Connection>

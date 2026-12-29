@@ -13,19 +13,6 @@
 
 namespace
 {
-    Sql::Connection* CreateMemorySQLite(bool tempConnect)
-    {
-        Sql::SQLite::Config config;
-        config.path = ":memory:";
-        auto* conn = new Sql::SQLite::Connection(tempConnect);
-        if (!conn->Connect(config))
-        {
-            delete conn;
-            return nullptr;
-        }
-        return conn;
-    }
-
     int Fail(const char* what)
     {
         std::printf("dbpool smoke test FAILED: %s\n", what);
@@ -61,12 +48,15 @@ int main()
     config.idleTimeoutSeconds = 60;
     config.waitQueueMax = 4;
 
+    Sql::SQLite::Config sqliteConfig;
+    sqliteConfig.path = ":memory:";
+
     Sql::DbPool& pool = Sql::DbPool::Instance();
     if (&pool != &Sql::DbPool::Instance())
     {
         return Fail("DbPool::Instance() returned different instances");
     }
-    if (!pool.init(config, CreateMemorySQLite))
+    if (!pool.init<Sql::SQLite::Connection>(config, sqliteConfig))
     {
         return Fail("DbPool::init() failed");
     }
@@ -304,7 +294,7 @@ int main()
         return Fail("shutdown() did not release idle connections");
     }
 
-    if (!pool.init(config, CreateMemorySQLite))
+    if (!pool.init<Sql::SQLite::Connection>(config, sqliteConfig))
     {
         return Fail("DbPool::init() after shutdown failed");
     }

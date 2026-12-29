@@ -218,19 +218,9 @@ void StartMySQL()
     poolConfig.idleTimeoutSeconds = static_cast<int>(TimeMax);
     poolConfig.waitQueueMax = Wait_Queue_Max;
 
-    // 通用连接池只负责池化；MySQL 连接由适配组件的工厂创建
+    // 通用连接池按连接类型与配置自行创建 MySQL 连接
     pool = &Sql::DbPool::Instance();
-    if (!pool->init(poolConfig,
-                    [connectionConfig](bool tempConnect) -> Sql::Connection*
-                    {
-                        auto* conn = new Sql::MySQL::Connection(tempConnect);
-                        if (!conn->Connect(connectionConfig))
-                        {
-                            delete conn;
-                            return nullptr;
-                        }
-                        return conn;
-                    }))
+    if (!pool->init<Sql::MySQL::Connection>(poolConfig, connectionConfig))
     {
         Utils::Out::Release::outErr("MySQL连接池初始化失败");
         pool = nullptr;

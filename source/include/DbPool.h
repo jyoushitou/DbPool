@@ -1,5 +1,5 @@
 /// @file        source/include/DbPool.h
-/// @brief       通用数据库连接池：基于 Connection 与连接工厂完成连接复用、等待队列和空闲回收
+/// @brief       通用数据库连接池：懒汉单例、连接复用、等待队列与空闲回收
 /// @author      jyoushitou
 /// @date        2026-12-27
 /// @copyright   Copyright (c) 2026
@@ -14,7 +14,9 @@
 #include <mutex>
 #include <queue>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 
 #include "Connection.h"
 #include "DbPoolConfig.h"
@@ -22,76 +24,128 @@
 namespace Sql
 {
     /// @class       DbPool
-    /// @brief       通用数据库连接池
-    /// @details     连接池只依赖 Connection、DbPoolConfig 和 Factory，不关心具体数据库。
-    ///              调用方通过 Factory 创建 MySQL / SQLite / PostgreSQL / SQL Server 的 Connection 或自己的连接实现。
-    ///              采用懒汉单例；空闲连接由池强持有，借出期间池只保存 weak_ptr，连接由调用方通过 shared_ptr 持有。
-    ///              可通过 Connection::AsShared<T>() 取得指定子类的共享指针。
-    /// @warning     驱动对象（Factory 捕获的资源）的生命周期必须覆盖连接池的使用期
-    /// @warning     连接池析构时会主动调用 Connection::Close() 关闭仍被借出的连接；析构期间不得并发使用这些连接
+    /// @brief       通用数据库连接池（懒汉单例）
+    /// @details     连接池只依赖 Connection、DbPoolConfig 与后端连接配置类型，不关心具体数据库实现。
+    ///              通过 Instance() 在首次调用时创建进程内唯一实例；通过
+    ///              init<TConnection>(poolConfig, connectionConfig) 指定连接类型和连接配置。
+    ///              空闲连接由池以 shared_ptr 强持有；借出期间池只保存 weak_ptr，连接由调用方通过 shared_ptr 持有。
+    ///              后台监控线程按 idleTimeoutSeconds 回收临时空闲连接，并清理已失效的借出记录。
+    ///              池内队列与借出记录由 mutex_ 保护；可通过 Connection::AsShared<T>() 获取子类共享指针。
+    /// @warning     连接对象本身非线程安全，同一条连接同一时刻只能由一个线程使用
+    /// @warning     数据库客户端驱动/运行库的生命周期必须覆盖连接池的使用期；析构期间不得并发使用借出连接
     class DbPool
     {
     public:
-        /// @brief 连接工厂：true 表示创建临时连接，返回 nullptr 表示创建/连接失败
-        /// @warning 工厂返回的指针所有权会移交给连接池；连接池会立即用 shared_ptr 接管，请勿自行用 shared_ptr 管理
-        using Factory = std::function<Connection*(bool tempConnect)>;
-
         /// @brief 等待连接的回调类型：回调拿到 shared_ptr 后自行负责归还（ReConnection）
         using WaitCallback = std::function<void(std::shared_ptr<Connection>)>;
 
-        /// @brief      获取连接池单例（首次调用时创建，线程安全）
+        /// @brief      获取连接池单例
+        /// @return     进程内唯一的 DbPool 实例
+        /// @note       首次调用 Instance() 时在函数局部静态区创建，C++11 起初始化过程线程安全；
+        ///             实例直到进程结束时才析构
         static DbPool& Instance();
 
+        /// @brief 禁止拷贝构造
         DbPool(const DbPool&) = delete;
+
+        /// @brief 禁止拷贝赋值
         DbPool& operator=(const DbPool&) = delete;
 
-        /// @brief      初始化连接池
-        /// @param[in]  config  连接池配置
-        /// @param[in]  factory 连接工厂（不能为空）
-        /// @return     true 初始化成功；false 配置/工厂非法或预创建连接失败
-        bool init(const DbPoolConfig& config, Factory factory);
+        /// @brief      使用指定连接类型初始化连接池
+        /// @tparam     TConnection 连接后端类型，须继承 Connection、支持 Connection(bool) 构造，
+        ///                         并提供 bool Connect(const TConfig&)
+        /// @tparam     TConfig     后端连接配置类型，由 connectionConfig 自动推导
+        /// @param[in]  config           连接池配置
+        /// @param[in]  connectionConfig 后端连接配置
+        /// @return     true 初始化成功；false 配置非法、仍有连接未释放或预创建连接失败
+        /// @warning    TConnection 必须是完整类型，调用方需要包含对应适配组件的头文件；
+        ///             connectionConfig 会被复制并保存在连接池中
+        /// @note       初始化时使用 std::make_shared<TConnection>(false) 创建 initSize 条常驻连接并调用
+        ///             Connect(connectionConfig)；临时连接和 Ping 失败后的重建也使用同一份配置副本
+        template <typename TConnection, typename TConfig>
+        bool init(const DbPoolConfig& config, const TConfig& connectionConfig)
+        {
+            static_assert(std::is_base_of<Connection, TConnection>::value,
+                          "TConnection must derive from Sql::Connection");
+            static_assert(std::is_constructible<TConnection, bool>::value,
+                          "TConnection must be constructible from bool");
+
+            auto creator = [connectionConfig](bool tempConnect) -> std::shared_ptr<Connection>
+            {
+                std::shared_ptr<TConnection> conn = std::make_shared<TConnection>(tempConnect);
+                if (!conn->Connect(connectionConfig))
+                {
+                    return nullptr;
+                }
+                return conn;
+            };
+            return initImpl(config, std::move(creator));
+        }
 
         /// @brief      获取一条连接
         /// @return     连接对象；没有空闲连接且已达上限或创建失败时返回空指针
-        /// @note       借出期间连接由调用方通过 shared_ptr 持有，连接池只保留 weak_ptr；归还为空闲后由连接池强持有
+        /// @note       优先复用空闲连接；借出期间连接由调用方通过 shared_ptr 持有，连接池只保留 weak_ptr；
+        ///             归还为空闲后由连接池重新强持有。没有空闲连接且未达 maxSize 时会创建临时连接
         std::shared_ptr<Connection> GetConnection();
 
-        /// @brief      归还连接
-        /// @details    Ping 失败会移除旧连接并用 Factory 重建；有等待者时直接交给队首回调
+        /// @brief      归还一条借出的连接
         /// @param[in]  conn 当前借出的连接；归还后不得继续通过该指针访问连接
+        /// @note       连接必须来自本连接池且处于借出状态。Ping 失败时会移除旧连接并创建替代连接；
+        ///             有其他等待者时直接把 shared_ptr 交给队首回调，否则放回空闲队列并刷新空闲计时
         void ReConnection(std::shared_ptr<Connection> conn);
 
-        /// @brief      排队等待连接；若当前已有空闲连接会立即把连接交给回调
-        /// @return     true 已入队或已立即交付；false 等待队列已满
+        /// @brief      等待获取连接
+        /// @param[in]  cb 等待回调；有空闲连接时立即在当前线程调用，否则排队等待后续归还
+        /// @return     true 已入队或已立即交付；false 回调无效或等待队列已满
+        /// @note       回调参数是连接池借出的 shared_ptr，回调取得后负责在不再使用时调用 ReConnection() 归还；
+        ///             可在回调内把连接转交给其他线程或任务，但必须保证归还在对象生命周期内完成
         bool WaitForConnection(WaitCallback cb);
 
-        /// @brief      当前等待队列长度
+        /// @brief      获取当前等待队列长度
+        /// @return     正在等待连接的请求数
         size_t WaitQueueSize();
 
-        /// @brief      请求停止监控线程（不等待退出）
+        /// @brief      请求停止监控线程
+        /// @note       只设置停止标志并唤醒监控线程，不等待线程退出，也不释放任何连接；
+        ///             需要完整关闭连接池请调用 shutdown()
         void StopMonitor();
 
-        /// @brief      关闭连接池：停止监控、释放空闲连接并清空等待队列
+        /// @brief      关闭连接池
         /// @return     true 所有连接已归还并关闭；false 仍有借出的连接未归还
+        /// @note       停止并等待监控线程退出，释放空闲连接，清空等待队列；借出连接未归还时返回 false。
+        ///             连接池对象析构时还会主动调用 Connection::Close() 关闭仍存活的借出连接
         bool shutdown();
 
     private:
+        /// @brief 禁止外部构造单例
         DbPool() = default;
+
+        /// @brief 禁止外部析构单例；析构时关闭仍存活的空闲与借出连接
         ~DbPool();
 
+        /// @brief 内部连接创建函数类型：参数 true 表示临时连接
+        using ConnectionCreator = std::function<std::shared_ptr<Connection>(bool tempConnect)>;
+
+        /// @brief      执行连接池初始化
+        /// @param[in]  config  连接池配置
+        /// @param[in]  creator 已绑定连接类型与配置的创建函数
+        /// @return     true 初始化成功；false 参数非法、仍有连接未释放或预创建连接失败
+        bool initImpl(const DbPoolConfig& config, ConnectionCreator creator);
+
+        /// @brief 监控线程主循环：定时回收空闲超时的临时连接并清理失效借出记录
         void MonitorLoop();
 
         /// @brief 清理已失效的借出连接记录（调用方须持有 mutex_）
         void PurgeExpiredConnectionsLocked();
 
-        DbPoolConfig config_;                           ///< 连接池配置
-        Factory factory_;                               ///< 连接工厂
-        std::queue<std::shared_ptr<Connection>> idleQueue_; ///< 空闲连接队列，由连接池强持有
+        DbPoolConfig config_;                                                          ///< 连接池配置
+        ConnectionCreator connectionCreator_;                                          ///< 模板 init 绑定的连接创建函数
+        std::queue<std::shared_ptr<Connection>> idleQueue_;                            ///< 空闲连接队列，由连接池强持有
         std::unordered_map<Connection*, std::weak_ptr<Connection>> leasedConnections_; ///< 借出连接，仅弱引用跟踪
-        std::mutex mutex_;                              ///< 保护连接队列与等待队列
-        std::thread monitorThread_;                     ///< 监控线程
-        std::atomic<bool> stop_{false};                 ///< 停止标志
-        std::condition_variable monitorCv_;             ///< 监控线程等待/唤醒
-        std::queue<WaitCallback> waitQueue_;            ///< 等待连接的回调队列
+        std::mutex mutex_;                   ///< 保护连接队列、借出记录、等待队列和监控线程唤醒
+        std::thread monitorThread_;          ///< 后台监控线程
+        std::atomic<bool> stop_{false};      ///< 监控线程停止标志
+        std::condition_variable monitorCv_;  ///< 唤醒监控线程退出等待
+        std::queue<WaitCallback> waitQueue_; ///< 等待连接的回调队列
     };
 } // namespace Sql
