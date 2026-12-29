@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <any>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -28,6 +29,7 @@ namespace Sql
     /// @details     连接池只依赖 Connection、DbPoolConfig 与后端连接配置类型，不关心具体数据库实现。
     ///              通过 Instance() 在首次调用时创建进程内唯一实例；通过
     ///              init<TConnection>(poolConfig, connectionConfig) 指定连接类型和连接配置。
+    ///              池内直接保存 DbPoolConfig，并以类型擦除方式保存完整的后端连接配置副本。
     ///              空闲连接由池以 shared_ptr 强持有；借出期间池只保存 weak_ptr，连接由调用方通过 shared_ptr 持有。
     ///              后台监控线程按 idleTimeoutSeconds 回收临时空闲连接，并清理已失效的借出记录。
     ///              池内队列与借出记录由 mutex_ 保护；可通过 Connection::AsShared<T>() 获取子类共享指针。
@@ -55,31 +57,33 @@ namespace Sql
         /// @tparam     TConnection 连接后端类型，须继承 Connection、支持 Connection(bool) 构造，
         ///                         并提供 bool Connect(const TConfig&)
         /// @tparam     TConfig     后端连接配置类型，由 connectionConfig 自动推导
-        /// @param[in]  config           连接池配置
+        /// @param[in]  poolConfig       连接池配置
         /// @param[in]  connectionConfig 后端连接配置
         /// @return     true 初始化成功；false 配置非法、仍有连接未释放或预创建连接失败
         /// @warning    TConnection 必须是完整类型，调用方需要包含对应适配组件的头文件；
-        ///             connectionConfig 会被复制并保存在连接池中
+        ///             TConfig 必须可拷贝构造，connectionConfig 会被复制并用 std::any 保存在连接池中
         /// @note       初始化时使用 std::make_shared<TConnection>(false) 创建 initSize 条常驻连接并调用
         ///             Connect(connectionConfig)；临时连接和 Ping 失败后的重建也使用同一份配置副本
         template <typename TConnection, typename TConfig>
-        bool init(const DbPoolConfig& config, const TConfig& connectionConfig)
+        bool init(const DbPoolConfig& poolConfig, const TConfig& connectionConfig)
         {
             static_assert(std::is_base_of<Connection, TConnection>::value,
                           "TConnection must derive from Sql::Connection");
             static_assert(std::is_constructible<TConnection, bool>::value,
                           "TConnection must be constructible from bool");
 
-            auto creator = [connectionConfig](bool tempConnect) -> std::shared_ptr<Connection>
+            std::any storedConfig = connectionConfig;
+            ConnectionCreator creator = [](bool tempConnect, const std::any& config) -> std::shared_ptr<Connection>
             {
+                const TConfig& backendConfig = std::any_cast<const TConfig&>(config);
                 std::shared_ptr<TConnection> conn = std::make_shared<TConnection>(tempConnect);
-                if (!conn->Connect(connectionConfig))
+                if (!conn->Connect(backendConfig))
                 {
                     return nullptr;
                 }
                 return conn;
             };
-            return initImpl(config, std::move(creator));
+            return initImpl(poolConfig, std::move(storedConfig), std::move(creator));
         }
 
         /// @brief      获取一条连接
@@ -123,14 +127,16 @@ namespace Sql
         /// @brief 禁止外部析构单例；析构时关闭仍存活的空闲与借出连接
         ~DbPool();
 
-        /// @brief 内部连接创建函数类型：参数 true 表示临时连接
-        using ConnectionCreator = std::function<std::shared_ptr<Connection>(bool tempConnect)>;
+        /// @brief 内部连接创建函数类型：参数为是否临时连接和已保存的后端配置
+        using ConnectionCreator =
+            std::function<std::shared_ptr<Connection>(bool tempConnect, const std::any& connectionConfig)>;
 
         /// @brief      执行连接池初始化
-        /// @param[in]  config  连接池配置
-        /// @param[in]  creator 已绑定连接类型与配置的创建函数
+        /// @param[in]  poolConfig       连接池配置
+        /// @param[in]  connectionConfig 完整后端连接配置副本
+        /// @param[in]  creator          按连接类型创建连接的内部函数
         /// @return     true 初始化成功；false 参数非法、仍有连接未释放或预创建连接失败
-        bool initImpl(const DbPoolConfig& config, ConnectionCreator creator);
+        bool initImpl(const DbPoolConfig& poolConfig, std::any connectionConfig, ConnectionCreator creator);
 
         /// @brief 监控线程主循环：定时回收空闲超时的临时连接并清理失效借出记录
         void MonitorLoop();
@@ -138,7 +144,8 @@ namespace Sql
         /// @brief 清理已失效的借出连接记录（调用方须持有 mutex_）
         void PurgeExpiredConnectionsLocked();
 
-        DbPoolConfig config_;                                                          ///< 连接池配置
+        DbPoolConfig poolConfig_;                                                      ///< 连接池配置
+        std::any connectionConfig_;                                                    ///< 完整后端连接配置副本
         ConnectionCreator connectionCreator_;                                          ///< 模板 init 绑定的连接创建函数
         std::queue<std::shared_ptr<Connection>> idleQueue_;                            ///< 空闲连接队列，由连接池强持有
         std::unordered_map<Connection*, std::weak_ptr<Connection>> leasedConnections_; ///< 借出连接，仅弱引用跟踪

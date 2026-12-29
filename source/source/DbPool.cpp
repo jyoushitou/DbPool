@@ -65,8 +65,8 @@ namespace Sql
         }
     }
 
-    /// @brief 校验配置并预创建连接，成功后保存连接创建函数并启动监控线程
-    bool DbPool::initImpl(const DbPoolConfig& config, ConnectionCreator creator)
+    /// @brief 校验配置并预创建连接，成功后保存连接池配置、后端配置副本和创建函数，并启动监控线程
+    bool DbPool::initImpl(const DbPoolConfig& poolConfig, std::any connectionConfig, ConnectionCreator creator)
     {
         // 模板 init 一定会传入连接创建函数，这里防御空函数调用
         if (!creator)
@@ -75,8 +75,8 @@ namespace Sql
             return false;
         }
 
-        if (config.initSize < 0 || config.maxSize <= 0 || config.initSize > config.maxSize ||
-            config.idleTimeoutSeconds < 0)
+        if (poolConfig.initSize < 0 || poolConfig.maxSize <= 0 ||
+            poolConfig.initSize > poolConfig.maxSize || poolConfig.idleTimeoutSeconds < 0)
         {
             Utils::Out::Release::outErr("连接池配置非法：initSize/maxSize/idleTimeoutSeconds");
             return false;
@@ -102,15 +102,15 @@ namespace Sql
 
         // 先在锁外创建全部常驻连接，避免连接耗时操作阻塞其他线程
         std::vector<std::shared_ptr<Connection>> created;
-        created.reserve(static_cast<size_t>(config.initSize));
-        for (int i = 0; i < config.initSize; ++i)
+        created.reserve(static_cast<size_t>(poolConfig.initSize));
+        for (int i = 0; i < poolConfig.initSize; ++i)
         {
-            std::shared_ptr<Connection> conn = creator(false);
+            std::shared_ptr<Connection> conn = creator(false, connectionConfig);
             if (!conn)
             {
                 // 单条预创建连接失败时重试一次
                 Utils::Out::Release::outErr("创建连接失败，准备重试一次");
-                conn = creator(false);
+                conn = creator(false, connectionConfig);
             }
 
             if (!conn)
@@ -126,7 +126,8 @@ namespace Sql
         {
             std::lock_guard<std::mutex> lock(mutex_);
             connectionCreator_ = std::move(creator);
-            config_ = config;
+            connectionConfig_ = std::move(connectionConfig);
+            poolConfig_ = poolConfig;
             for (std::shared_ptr<Connection>& conn : created)
             {
                 idleQueue_.push(std::move(conn));
@@ -135,7 +136,7 @@ namespace Sql
         }
 
         monitorThread_ = std::thread(&DbPool::MonitorLoop, this);
-        Utils::Out::Release::outMsg("连接池初始化完成，预创建连接数：" + std::to_string(config.initSize));
+        Utils::Out::Release::outMsg("连接池初始化完成，预创建连接数：" + std::to_string(poolConfig.initSize));
         return true;
     }
 
@@ -157,9 +158,9 @@ namespace Sql
 
         // 没有空闲连接且未达到上限时，按初始化时绑定的类型和配置创建临时连接
         if (connectionCreator_ &&
-            idleQueue_.size() + leasedConnections_.size() < static_cast<size_t>(config_.maxSize))
+            idleQueue_.size() + leasedConnections_.size() < static_cast<size_t>(poolConfig_.maxSize))
         {
-            std::shared_ptr<Connection> conn = connectionCreator_(true);
+            std::shared_ptr<Connection> conn = connectionCreator_(true, connectionConfig_);
             if (conn)
             {
                 leasedConnections_.insert_or_assign(conn.get(), std::weak_ptr<Connection>(conn));
@@ -218,7 +219,7 @@ namespace Sql
                 conn.reset();
 
                 std::shared_ptr<Connection> replacement =
-                    connectionCreator_ ? connectionCreator_(tempConnect) : nullptr;
+                    connectionCreator_ ? connectionCreator_(tempConnect, connectionConfig_) : nullptr;
                 if (!replacement)
                 {
                     Utils::Out::Release::outErr("归还的连接重连失败");
@@ -282,7 +283,7 @@ namespace Sql
             }
             else
             {
-                if (waitQueue_.size() >= config_.waitQueueMax)
+                if (waitQueue_.size() >= poolConfig_.waitQueueMax)
                 {
                     Utils::Out::Release::outMsg("等待队列已满，拒绝等待");
                     return false;
@@ -356,7 +357,7 @@ namespace Sql
         while (!stop_.load())
         {
             // 巡检间隔为超时时间的 1/3，并限制在 5~60 秒之间
-            const int interval = std::max(5, std::min(60, config_.idleTimeoutSeconds / 3));
+            const int interval = std::max(5, std::min(60, poolConfig_.idleTimeoutSeconds / 3));
             monitorCv_.wait_for(lock, std::chrono::seconds(interval), [this]() { return stop_.load(); });
 
             if (stop_.load())
@@ -372,7 +373,7 @@ namespace Sql
                 idleQueue_.pop();
 
                 // 临时连接空闲超时：离开作用域时释放 shared_ptr，由连接析构函数关闭底层句柄
-                if (conn->GetTempConnect() && config_.idleTimeoutSeconds < conn->GetIdleSeconds())
+                if (conn->GetTempConnect() && poolConfig_.idleTimeoutSeconds < conn->GetIdleSeconds())
                 {
                     continue;
                 }

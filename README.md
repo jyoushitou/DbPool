@@ -608,7 +608,9 @@ if (pool.init<Sql::MySQL::Connection>(poolConfig, connectionConfig))
 `init<TConnection>()` 要求 `TConnection` 继承 `Sql::Connection`、支持 `Connection(bool)` 构造，并提供
 `bool Connect(const TConfig&)`；调用处需要包含对应适配组件的头文件。连接池内部通过
 `std::make_shared<TConnection>(tempConnect)` 创建连接并调用 `Connect(connectionConfig)`，同时保存
-`connectionConfig` 的副本，供后续临时扩容和 Ping 失败重建使用。
+连接池配置与完整连接配置的副本：`DbPoolConfig` 直接作为池成员保存，后端 `TConfig` 使用 `std::any` 类型擦除保存，
+保留 MySQL / PostgreSQL / SQL Server 的派生配置字段以及 SQLite 的路径配置；后续临时扩容和 Ping 失败重建均使用
+这份已保存的配置副本。
 
 连接池对连接的所有权分为两种情况：
 
