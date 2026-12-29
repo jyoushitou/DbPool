@@ -36,7 +36,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   ODBC C API 建立连接并执行 SQL。
 - **通用连接池**（`source/include/DbPool.h` / `source/source/DbPool.cpp`）：`Sql::DbPool` 完成预创建、
   等待队列、空闲回收与 Ping 失败重建；`init(config, factory)` 的连接工厂用来创建各后端 `Connection`，
-  连接对象由连接池通过 `shared_ptr` 持有并支持向下转换。
+  连接池采用懒汉单例，空闲连接由池强持有，借出期间只保存 `weak_ptr`，并通过 `GetConnection()` 返回 `shared_ptr`。
 - **RPC 微服务**（`source/`）：使用 `Sql::DbPool` 创建连接池，通过 MySQL 适配组件提供连接，经 TCP + Protobuf 提供服务。
 
 > `Sql::Connection` 是通用单连接基类；各数据库的连接类型为 `Sql::MySQL::Connection`、
@@ -565,12 +565,16 @@ SQL 片段的 `Select`、
 
 ### 通用连接池用法
 
-`Sql::DbPool` 不绑定具体数据库。通过 `init(config, factory)` 传入连接工厂即可接入任意适配组件的连接，
-下面以 MySQL 为例（其他适配组件同理，只需替换连接类型和配置）：
+`Sql::DbPool` 不绑定具体数据库，并采用懒汉单例模式：首次调用 `Instance()` 时创建全进程唯一的连接池实例，
+不能自行构造或拷贝。通过 `init(config, factory)` 传入连接工厂即可接入任意适配组件的连接，下面以 MySQL 为例
+（其他适配组件同理，只需替换连接类型和配置）：
 
 ```cpp
 #include "DbPool.h"
 #include "MySQL_Connection.h"
+
+#include <memory>
+#include <utility>
 
 Sql::MySQL::Config connectionConfig;
 connectionConfig.host = "127.0.0.1";
@@ -584,7 +588,7 @@ poolConfig.maxSize = 8;
 poolConfig.idleTimeoutSeconds = 60;
 poolConfig.waitQueueMax = 100;
 
-Sql::DbPool pool;
+Sql::DbPool& pool = Sql::DbPool::Instance();
 if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::Connection*
     {
         auto* conn = new Sql::MySQL::Connection(tempConnect);
@@ -596,23 +600,33 @@ if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::Connectio
         return conn;
     }))
 {
-    Sql::Connection* conn = pool.GetConnection();
+    std::shared_ptr<Sql::Connection> conn = pool.GetConnection();
     if (conn != nullptr)
     {
         Sql::QueryResult result = conn->Query("SELECT 1;");
-        pool.ReConnection(conn);
+        pool.ReConnection(std::move(conn));
     }
     pool.shutdown();
 }
 ```
 
 连接工厂仍返回裸指针，其所有权交给 `DbPool`；连接池会在接管时用 `shared_ptr` 管理，工厂不要同时把该指针交给其他
-`shared_ptr`。`GetConnection()` 仍返回裸指针用于借用和 `ReConnection()` 归还。
+`shared_ptr`。连接池对连接的所有权分为两种情况：
+
+- 空闲连接保存在池内，由池通过 `shared_ptr` 强持有，可用于复用。
+- `GetConnection()` 将空闲连接移出空闲队列并返回 `shared_ptr`；借出期间池只在 `leasedConnections_` 中保存
+  `weak_ptr`，不会通过强引用延长连接生命周期。调用方应持有返回的 `shared_ptr` 直到用完，并通过
+  `ReConnection(std::move(conn))` 归还。
+- `ReConnection()` 无等待者时将连接重新放入空闲队列，恢复池的强持有；有等待者时会把 `shared_ptr` 直接交给
+  `WaitCallback`，池仍只保留 `weak_ptr` 跟踪。`WaitForConnection` 的回调类型为
+  `std::function<void(std::shared_ptr<Connection>)>`。
+- 如果调用方未归还就释放了唯一的 `shared_ptr`，连接会销毁；池在后续获取连接时清理这条失效的 `weak_ptr` 记录
+  并释放容量。正常使用仍应显式调用 `ReConnection()`。
 
 连接对象提供向下转换模板 `AsShared<T>()`，用于从 `Sql::Connection` 取得具体后端的 `shared_ptr`：
 
 ```cpp
-Sql::Connection* leased = pool.GetConnection();
+std::shared_ptr<Sql::Connection> leased = pool.GetConnection();
 if (leased != nullptr)
 {
     std::shared_ptr<Sql::MySQL::Connection> conn = leased->AsShared<Sql::MySQL::Connection>();
@@ -620,14 +634,15 @@ if (leased != nullptr)
     {
         conn->CreateAs("users_backup", "SELECT * FROM users");
     }
-    pool.ReConnection(leased);
+    conn.reset();
+    pool.ReConnection(std::move(leased));
 }
 ```
 
-`AsShared<T>()` 通过 `dynamic_cast` 做运行时类型检查，目标类型不匹配时返回空指针。返回的 `shared_ptr` 与连接池共享
-同一个所有权控制块，会真正延长连接对象生命周期；如果当前对象不是由 `shared_ptr` 管理，同样返回空指针。
-它不会自动归还连接，调用方仍须按原约定调用 `ReConnection()`。该指针只是本次借出期间的访问句柄：归还后连接可能被
-连接池重新借出，因此归还后不得继续通过该指针访问连接。
+`AsShared<T>()` 通过 `dynamic_cast` 做运行时类型检查，目标类型不匹配时返回空指针。返回的 `shared_ptr` 与当前借出的
+`shared_ptr` 共享同一个所有权控制块，会延长连接对象生命周期；如果当前对象不是由 `shared_ptr` 管理，同样返回空指针。
+它不会自动归还连接：调用方应在归还前释放自己的所有 `shared_ptr` 副本，再调用 `ReConnection()`。归还后连接可能被
+连接池重新借出，因此不得继续通过任何旧副本访问连接。
 
 ### 常用参数
 
@@ -651,21 +666,21 @@ if (leased != nullptr)
 ### DbPool 核心流程
 
 MySQL / SQLite / PostgreSQL / SQL Server 适配组件都只提供单连接对象；通过
-`Sql::DbPool::init(config, factory)` 传入连接工厂即可复用通用连接池。
+`Sql::DbPool::Instance()` 获取懒汉单例后，通过 `init(config, factory)` 传入连接工厂即可复用通用连接池。
 
 ```
-获取连接 GetConnection()
-  ├─ 队列有空闲？→ 直接取出
-  ├─ 队列空且未达上限？→ 临时创建新连接
-  └─ 队列空且已达上限？→ 返回 nullptr → 进入等待队列
+获取连接 GetConnection() -> shared_ptr<Connection>
+  ├─ 空闲队列（池强持有）有连接？→ 移动 shared_ptr 取出，登记 weak_ptr，返回 shared_ptr
+  ├─ 无空闲且未达上限？→ 新建后用 shared_ptr 返回，登记 weak_ptr
+  └─ 无空闲且已达上限？→ 返回空指针 → 进入等待队列
 
-归还连接 ReConnection()
-  ├─ Ping 失败？→ 删除重建
-  ├─ 有等待者？→ 连接所有权转移给等待回调
-  └─ 无等待者？→ 入池并更新最后使用时间
+归还连接 ReConnection(shared_ptr<Connection>)
+  ├─ Ping 失败？→ 移除旧借出记录并重建连接
+  ├─ 有等待者？→ shared_ptr 交给等待回调，池继续只保留 weak_ptr
+  └─ 无等待者？→ 移除 weak_ptr 跟踪，shared_ptr 入空闲队列（池恢复强持有）并更新最后使用时间
 
 监控线程 MonitorLoop()
-  └─ 定时巡检（5~60s）→ 回收空闲超时的临时连接
+  └─ 定时巡检（5~60s）→ 回收空闲超时的临时连接，并清理已失效的借出 weak_ptr
 ```
 
 ### 限流保护

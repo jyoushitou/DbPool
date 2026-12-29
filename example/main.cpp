@@ -11,7 +11,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <utility>
 
 /// @brief       演示程序内部实现
 namespace
@@ -123,7 +125,7 @@ int main(int argc, char** argv)
     poolConfig.waitQueueMax = 100;
 
     // 通用连接池通过工厂创建 MySQL 连接
-    Sql::DbPool pool;
+    Sql::DbPool& pool = Sql::DbPool::Instance();
     if (!pool.init(poolConfig,
                    [connectionConfig](bool tempConnect) -> Sql::Connection*
                    { return CreateMySQLConnection(connectionConfig, tempConnect); }))
@@ -132,7 +134,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    Sql::Connection* conn = pool.GetConnection();
+    std::shared_ptr<Sql::Connection> conn = pool.GetConnection();
     if (conn == nullptr)
     {
         std::fprintf(stderr, "获取连接失败\n");
@@ -144,7 +146,7 @@ int main(int argc, char** argv)
     PrintResult(conn->Query("select version(), now()"));
 
     // 用完必须归还
-    pool.ReConnection(conn);
+    pool.ReConnection(std::move(conn));
 
     pool.shutdown();
     std::printf("演示结束\n");

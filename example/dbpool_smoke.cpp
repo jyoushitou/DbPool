@@ -61,21 +61,31 @@ int main()
     config.idleTimeoutSeconds = 60;
     config.waitQueueMax = 4;
 
-    Sql::DbPool pool;
+    Sql::DbPool& pool = Sql::DbPool::Instance();
+    if (&pool != &Sql::DbPool::Instance())
+    {
+        return Fail("DbPool::Instance() returned different instances");
+    }
     if (!pool.init(config, CreateMemorySQLite))
     {
         return Fail("DbPool::init() failed");
     }
 
-    Sql::Connection* conn = pool.GetConnection();
+    std::shared_ptr<Sql::Connection> conn = pool.GetConnection();
     if (conn == nullptr)
     {
         return Fail("DbPool::GetConnection() returned null");
     }
+    Sql::Connection* originalConnection = conn.get();
+    std::weak_ptr<Sql::Connection> connectionWatch = conn;
+    if (conn.use_count() != 1)
+    {
+        return Fail("DbPool strongly retained a borrowed connection");
+    }
 
     std::shared_ptr<Sql::SQLite::Connection> typedConnection =
         conn->AsShared<Sql::SQLite::Connection>();
-    if (!typedConnection || typedConnection.get() != conn || typedConnection.use_count() < 2)
+    if (!typedConnection || typedConnection.get() != originalConnection || typedConnection.use_count() < 2)
     {
         return Fail("AsShared() did not share ownership with the pool");
     }
@@ -85,6 +95,10 @@ int main()
         return Fail("downcast connection shared_ptr could not execute a query");
     }
     typedConnection.reset();
+    if (conn.use_count() != 1)
+    {
+        return Fail("borrowed connection ownership count is unexpected");
+    }
 
     if (!conn->QueryNoReturn("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);") ||
         !conn->QueryNoReturn("INSERT INTO t (v) VALUES ('pool');"))
@@ -248,20 +262,29 @@ int main()
         return Fail("ExecuteDDL() did not work after re-enabling");
     }
 
-    pool.ReConnection(conn);
+    pool.ReConnection(std::move(conn));
+    if (connectionWatch.expired())
+    {
+        return Fail("idle pool did not retain the returned connection");
+    }
 
     bool delivered = false;
     const bool accepted = pool.WaitForConnection(
-        [&pool, &delivered](Sql::Connection* leased)
+        [&pool, &delivered, originalConnection](std::shared_ptr<Sql::Connection> leased)
         {
             if (leased == nullptr)
             {
                 return;
             }
+            if (leased.get() != originalConnection || leased.use_count() != 1)
+            {
+                pool.ReConnection(std::move(leased));
+                return;
+            }
             Sql::QueryResult count = leased->Query("SELECT COUNT(*) FROM t;");
             delivered = count.ok && count.data.rows.size() == 1 && count.data.rows[0][0].has_value() &&
                         *count.data.rows[0][0] == "1";
-            pool.ReConnection(leased);
+            pool.ReConnection(std::move(leased));
         });
 
     if (!accepted || !delivered)
@@ -276,32 +299,37 @@ int main()
     {
         return Fail("DbPool::shutdown() failed");
     }
-
+    if (!connectionWatch.expired())
     {
-        std::shared_ptr<Sql::SQLite::Connection> survivingConnection;
+        return Fail("shutdown() did not release idle connections");
+    }
+
+    if (!pool.init(config, CreateMemorySQLite))
+    {
+        return Fail("DbPool::init() after shutdown failed");
+    }
+    std::weak_ptr<Sql::Connection> abandonedWatch;
+    {
+        std::shared_ptr<Sql::Connection> abandoned = pool.GetConnection();
+        if (!abandoned || abandoned.use_count() != 1)
         {
-            Sql::DbPool secondPool;
-            if (!secondPool.init(config, CreateMemorySQLite))
-            {
-                return Fail("second DbPool::init() failed");
-            }
-            Sql::Connection* leased = secondPool.GetConnection();
-            if (leased == nullptr)
-            {
-                secondPool.shutdown();
-                return Fail("second DbPool::GetConnection() returned null");
-            }
-            survivingConnection = leased->AsShared<Sql::SQLite::Connection>();
-            secondPool.ReConnection(leased);
-            if (!survivingConnection || !secondPool.shutdown())
-            {
-                return Fail("downcast connection ownership test failed");
-            }
+            return Fail("reinitialized pool did not lend a shared connection");
         }
-        if (!survivingConnection->Ping())
-        {
-            return Fail("shared_ptr did not keep the connection alive after pool destruction");
-        }
+        abandonedWatch = abandoned;
+    }
+    if (!abandonedWatch.expired())
+    {
+        return Fail("pool strongly retained a connection after the caller dropped it");
+    }
+    std::shared_ptr<Sql::Connection> replacement = pool.GetConnection();
+    if (!replacement || replacement.use_count() != 1)
+    {
+        return Fail("pool did not reclaim capacity after a borrowed connection expired");
+    }
+    pool.ReConnection(std::move(replacement));
+    if (!pool.shutdown())
+    {
+        return Fail("DbPool second shutdown() failed");
     }
 
     std::printf("dbpool generic pool smoke test passed\n");

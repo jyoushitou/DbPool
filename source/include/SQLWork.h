@@ -44,8 +44,8 @@ inline std::shared_ptr<Net::Server::Server> server_ptr;
 
 //===全局指针===
 
-// 全局通用连接池（连接由 MySQL 适配组件通过工厂创建）
-inline std::unique_ptr<Sql::DbPool> pool = nullptr;
+// 全局通用连接池单例（InitMySQL 为 true 时有效）
+inline Sql::DbPool* pool = nullptr;
 
 // 线程池指针
 inline std::unique_ptr<ThreadPool::ThreadPool> threadpool = nullptr;

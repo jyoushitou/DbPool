@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 #include <exception>
+#include <utility>
 #include <vector>
 
 bool CheckConfigMessage(const sql::sql_node& node)
@@ -218,7 +219,7 @@ void StartMySQL()
     poolConfig.waitQueueMax = Wait_Queue_Max;
 
     // 通用连接池只负责池化；MySQL 连接由适配组件的工厂创建
-    pool = std::make_unique<Sql::DbPool>();
+    pool = &Sql::DbPool::Instance();
     if (!pool->init(poolConfig,
                     [connectionConfig](bool tempConnect) -> Sql::Connection*
                     {
@@ -232,7 +233,7 @@ void StartMySQL()
                     }))
     {
         Utils::Out::Release::outErr("MySQL连接池初始化失败");
-        pool.reset();
+        pool = nullptr;
         return;
     }
 
@@ -362,7 +363,7 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
     Utils::Out::Release::outMsg("准备获取连接");
 
     // 非阻塞尝试拿连接
-    Sql::Connection* leased = pool->GetConnection();
+    std::shared_ptr<Sql::Connection> leased = pool->GetConnection();
 
     if (leased)
     {
@@ -371,7 +372,7 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
         if (!conn)
         {
             Utils::Out::Release::outErr("借出的连接不是可共享的 MySQL 连接");
-            pool->ReConnection(leased);
+            pool->ReConnection(std::move(leased));
             ReplyTo(session, msg_id, "服务器内部错误");
             return;
         }
@@ -383,7 +384,7 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
         Utils::Out::Release::outMsg("当前连接池耗尽，正在等待连接");
         // 无连接：注册等待回调
         bool ok = pool->WaitForConnection(
-            [task, session, msg_id](Sql::Connection* leasedConn)
+            [task, session, msg_id](std::shared_ptr<Sql::Connection> leasedConn)
             {
                 if (leasedConn == nullptr)
                 {
@@ -395,7 +396,7 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
                     Utils::Out::Release::outErr("等待得到的连接不是可共享的 MySQL 连接");
                     if (pool)
                     {
-                        pool->ReConnection(leasedConn);
+                        pool->ReConnection(std::move(leasedConn));
                     }
                     ReplyTo(session, msg_id, "服务器内部错误");
                     return;
@@ -409,7 +410,7 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
                 else if (pool)
                 {
                     Utils::Out::Release::outErr("未初始化线程池，归还连接");
-                    pool->ReConnection(leasedConn);
+                    pool->ReConnection(std::move(leasedConn));
                 }
             });
 
@@ -436,12 +437,12 @@ void ShutDownMySQL()
         threadpool = nullptr;
     }
 
-    // 关闭并销毁通用连接池
+    // 关闭通用连接池（单例本身保留）
     if (InitMySQL.exchange(false) && pool)
     {
         pool->shutdown();
     }
-    pool.reset();
+    pool = nullptr;
 
     InitMySQL = false;
 
@@ -506,7 +507,7 @@ void RunTaskAndReply(Sql::MySQLTask task, std::shared_ptr<Sql::MySQL::Connection
     Utils::Out::Release::outMsg("构建完成，先归还连接");
 
     // 归还连接
-    pool->ReConnection(conn.get());
+    pool->ReConnection(std::move(conn));
 
     // 回复
     ReplyTo(session, msg_id, reply);

@@ -17,6 +17,12 @@
 
 namespace Sql
 {
+    DbPool& DbPool::Instance()
+    {
+        static DbPool instance;
+        return instance;
+    }
+
     DbPool::~DbPool()
     {
         StopMonitor();
@@ -30,8 +36,7 @@ namespace Sql
         {
             idleQueue_.pop();
         }
-        ownedConnections_.clear();
-        connectionCount_ = 0;
+        leasedConnections_.clear();
         while (!waitQueue_.empty())
         {
             waitQueue_.pop();
@@ -61,7 +66,8 @@ namespace Sql
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (connectionCount_ != 0 || !idleQueue_.empty())
+            PurgeExpiredConnectionsLocked();
+            if (!idleQueue_.empty() || !leasedConnections_.empty())
             {
                 Utils::Out::Release::outErr("连接池仍有连接未释放，无法重新初始化");
                 return false;
@@ -72,11 +78,11 @@ namespace Sql
         created.reserve(static_cast<size_t>(config.initSize));
         for (int i = 0; i < config.initSize; ++i)
         {
-            Connection* conn = factory(false);
+            std::shared_ptr<Connection> conn(factory(false));
             if (!conn)
             {
                 Utils::Out::Release::outErr("创建连接失败，准备重试一次");
-                conn = factory(false);
+                conn.reset(factory(false));
             }
 
             if (!conn)
@@ -85,19 +91,16 @@ namespace Sql
                 return false;
             }
 
-            created.emplace_back(conn);
+            created.push_back(std::move(conn));
         }
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
             factory_ = std::move(factory);
             config_ = config;
-            for (const std::shared_ptr<Connection>& conn : created)
+            for (std::shared_ptr<Connection>& conn : created)
             {
-                Connection* raw = conn.get();
-                ownedConnections_.emplace(raw, conn);
-                idleQueue_.push(raw);
-                ++connectionCount_;
+                idleQueue_.push(std::move(conn));
             }
             stop_.store(false);
         }
@@ -107,64 +110,62 @@ namespace Sql
         return true;
     }
 
-    Connection* DbPool::GetConnection()
+    std::shared_ptr<Connection> DbPool::GetConnection()
     {
         std::unique_lock<std::mutex> lock(mutex_);
+        PurgeExpiredConnectionsLocked();
 
         if (!idleQueue_.empty())
         {
-            Connection* conn = idleQueue_.front();
+            std::shared_ptr<Connection> conn = std::move(idleQueue_.front());
             idleQueue_.pop();
+            leasedConnections_.insert_or_assign(conn.get(), std::weak_ptr<Connection>(conn));
             return conn;
         }
 
-        if (factory_ && connectionCount_ < config_.maxSize)
+        if (factory_ && idleQueue_.size() + leasedConnections_.size() < static_cast<size_t>(config_.maxSize))
         {
-            Connection* conn = factory_(true);
+            std::shared_ptr<Connection> conn(factory_(true));
             if (conn)
             {
-                return AdoptConnectionLocked(conn);
+                leasedConnections_.insert_or_assign(conn.get(), std::weak_ptr<Connection>(conn));
+                return conn;
             }
         }
 
         return nullptr;
     }
 
-    Connection* DbPool::AdoptConnectionLocked(Connection* conn)
+    void DbPool::PurgeExpiredConnectionsLocked()
     {
-        if (conn == nullptr)
+        for (auto it = leasedConnections_.begin(); it != leasedConnections_.end();)
         {
-            return nullptr;
-        }
-
-        std::shared_ptr<Connection> owned(conn);
-        ownedConnections_.emplace(conn, std::move(owned));
-        ++connectionCount_;
-        return conn;
-    }
-
-    void DbPool::DestroyConnectionLocked(Connection* conn)
-    {
-        const auto it = ownedConnections_.find(conn);
-        if (it == ownedConnections_.end())
-        {
-            return;
-        }
-
-        std::shared_ptr<Connection> owned = std::move(it->second);
-        ownedConnections_.erase(it);
-        if (connectionCount_ > 0)
-        {
-            --connectionCount_;
+            if (it->second.expired())
+            {
+                it = leasedConnections_.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
         }
     }
 
-    void DbPool::ReConnection(Connection* conn)
+    void DbPool::ReConnection(std::shared_ptr<Connection> conn)
     {
         if (!conn)
         {
             Utils::Out::Release::outErr("归还了空连接");
             return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (leasedConnections_.find(conn.get()) == leasedConnections_.end())
+            {
+                Utils::Out::Release::outErr("归还了不属于当前借出记录的连接");
+                return;
+            }
         }
 
         if (!conn->Ping())
@@ -174,22 +175,29 @@ namespace Sql
 
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                DestroyConnectionLocked(conn);
-                conn = nullptr;
+                leasedConnections_.erase(conn.get());
+                conn.reset();
 
-                Connection* replacement = factory_ ? factory_(tempConnect) : nullptr;
+                std::shared_ptr<Connection> replacement(factory_ ? factory_(tempConnect) : nullptr);
                 if (!replacement)
                 {
                     Utils::Out::Release::outErr("归还的连接重连失败");
                     return;
                 }
-                conn = AdoptConnectionLocked(replacement);
+                leasedConnections_.insert_or_assign(replacement.get(), std::weak_ptr<Connection>(replacement));
+                conn = std::move(replacement);
             }
         }
 
         WaitCallback cb;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = leasedConnections_.find(conn.get());
+            if (it == leasedConnections_.end())
+            {
+                Utils::Out::Release::outErr("归还连接时借出记录已失效");
+                return;
+            }
             if (!waitQueue_.empty())
             {
                 cb = std::move(waitQueue_.front());
@@ -198,14 +206,15 @@ namespace Sql
             else
             {
                 conn->SetUpdateLastTime();
-                idleQueue_.push(conn);
+                leasedConnections_.erase(it);
+                idleQueue_.push(std::move(conn));
                 return;
             }
         }
 
         if (cb)
         {
-            cb(conn); // 所有权交给等待者，回调返回后不能再访问 conn
+            cb(std::move(conn)); // 借出记录转移给等待回调，回调返回后由回调负责归还
         }
     }
 
@@ -216,14 +225,16 @@ namespace Sql
             return false;
         }
 
-        Connection* conn = nullptr;
+        std::shared_ptr<Connection> conn;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            PurgeExpiredConnectionsLocked();
 
             if (!idleQueue_.empty())
             {
-                conn = idleQueue_.front();
+                conn = std::move(idleQueue_.front());
                 idleQueue_.pop();
+                leasedConnections_.insert_or_assign(conn.get(), std::weak_ptr<Connection>(conn));
             }
             else
             {
@@ -238,7 +249,7 @@ namespace Sql
             }
         }
 
-        cb(conn);
+        cb(std::move(conn));
         return true;
     }
 
@@ -268,9 +279,7 @@ namespace Sql
         std::lock_guard<std::mutex> lock(mutex_);
         while (!idleQueue_.empty())
         {
-            Connection* conn = idleQueue_.front();
             idleQueue_.pop();
-            DestroyConnectionLocked(conn);
         }
 
         while (!waitQueue_.empty())
@@ -278,7 +287,8 @@ namespace Sql
             waitQueue_.pop();
         }
 
-        if (connectionCount_ != 0)
+        PurgeExpiredConnectionsLocked();
+        if (!leasedConnections_.empty())
         {
             Utils::Out::Release::outErr("关闭连接池时仍有连接未归还");
             return false;
@@ -305,17 +315,17 @@ namespace Sql
             const size_t count = idleQueue_.size();
             for (size_t i = 0; i < count; ++i)
             {
-                Connection* conn = idleQueue_.front();
+                std::shared_ptr<Connection> conn = std::move(idleQueue_.front());
                 idleQueue_.pop();
 
                 if (conn->GetTempConnect() && config_.idleTimeoutSeconds < conn->GetLastSeconds())
                 {
-                    DestroyConnectionLocked(conn);
                     continue;
                 }
 
-                idleQueue_.push(conn);
+                idleQueue_.push(std::move(conn));
             }
+            PurgeExpiredConnectionsLocked();
         }
     }
 } // namespace Sql

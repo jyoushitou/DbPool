@@ -42,7 +42,7 @@ namespace Sql
         ///             管理时返回空指针
         /// @warning    返回的 shared_ptr 会延长连接对象生命周期，但不会自动归还连接池；
         ///             调用方仍须按连接池约定调用 ReConnection()，归还后不得继续通过该指针访问连接
-        /// @note       通过 dynamic_cast 进行运行时类型检查，并与连接池共享同一所有权控制块
+        /// @note       通过 dynamic_cast 进行运行时类型检查，并与当前持有连接的 shared_ptr 共享所有权控制块
         template <typename T>
         std::shared_ptr<T> AsShared()
         {

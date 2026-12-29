@@ -8,6 +8,7 @@
 #include "MySQL_Connection.h"
 
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -248,13 +249,13 @@ int main()
     }
 
     // 2) 通用连接池：未 init 时等待队列可用，shutdown 可安全清理
-    Sql::DbPool pool;
+    Sql::DbPool& pool = Sql::DbPool::Instance();
     if (pool.WaitQueueSize() != 0)
     {
         return Fail("wait queue should start empty");
     }
 
-    const bool accepted = pool.WaitForConnection([](Sql::Connection*) {});
+    const bool accepted = pool.WaitForConnection([](std::shared_ptr<Sql::Connection>) {});
     if (!accepted)
     {
         return Fail("WaitForConnection() rejected an empty queue request");
