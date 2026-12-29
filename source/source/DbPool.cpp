@@ -7,7 +7,9 @@
 #include "DbPool.h"
 
 #include <algorithm>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -26,10 +28,10 @@ namespace Sql
         std::lock_guard<std::mutex> lock(mutex_);
         while (!idleQueue_.empty())
         {
-            delete idleQueue_.front();
             idleQueue_.pop();
-            --connectionCount_;
         }
+        ownedConnections_.clear();
+        connectionCount_ = 0;
         while (!waitQueue_.empty())
         {
             waitQueue_.pop();
@@ -66,7 +68,7 @@ namespace Sql
             }
         }
 
-        std::vector<Connection*> created;
+        std::vector<std::shared_ptr<Connection>> created;
         created.reserve(static_cast<size_t>(config.initSize));
         for (int i = 0; i < config.initSize; ++i)
         {
@@ -79,24 +81,22 @@ namespace Sql
 
             if (!conn)
             {
-                Utils::Out::Release::outErr("连接池初始化失败，清理已创建的连接");
-                for (Connection* item : created)
-                {
-                    delete item;
-                }
+                Utils::Out::Release::outErr("连接池初始化失败");
                 return false;
             }
 
-            created.push_back(conn);
+            created.emplace_back(conn);
         }
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
             factory_ = std::move(factory);
             config_ = config;
-            for (Connection* conn : created)
+            for (const std::shared_ptr<Connection>& conn : created)
             {
-                idleQueue_.push(conn);
+                Connection* raw = conn.get();
+                ownedConnections_.emplace(raw, conn);
+                idleQueue_.push(raw);
                 ++connectionCount_;
             }
             stop_.store(false);
@@ -123,12 +123,40 @@ namespace Sql
             Connection* conn = factory_(true);
             if (conn)
             {
-                ++connectionCount_;
-                return conn;
+                return AdoptConnectionLocked(conn);
             }
         }
 
         return nullptr;
+    }
+
+    Connection* DbPool::AdoptConnectionLocked(Connection* conn)
+    {
+        if (conn == nullptr)
+        {
+            return nullptr;
+        }
+
+        std::shared_ptr<Connection> owned(conn);
+        ownedConnections_.emplace(conn, std::move(owned));
+        ++connectionCount_;
+        return conn;
+    }
+
+    void DbPool::DestroyConnectionLocked(Connection* conn)
+    {
+        const auto it = ownedConnections_.find(conn);
+        if (it == ownedConnections_.end())
+        {
+            return;
+        }
+
+        std::shared_ptr<Connection> owned = std::move(it->second);
+        ownedConnections_.erase(it);
+        if (connectionCount_ > 0)
+        {
+            --connectionCount_;
+        }
     }
 
     void DbPool::ReConnection(Connection* conn)
@@ -143,15 +171,11 @@ namespace Sql
         {
             Utils::Out::Release::outMsg("归还的连接不可用，准备销毁并重建");
             const bool tempConnect = conn->GetTempConnect();
-            delete conn;
-            conn = nullptr;
 
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                if (connectionCount_ > 0)
-                {
-                    --connectionCount_;
-                }
+                DestroyConnectionLocked(conn);
+                conn = nullptr;
 
                 Connection* replacement = factory_ ? factory_(tempConnect) : nullptr;
                 if (!replacement)
@@ -159,8 +183,7 @@ namespace Sql
                     Utils::Out::Release::outErr("归还的连接重连失败");
                     return;
                 }
-                ++connectionCount_;
-                conn = replacement;
+                conn = AdoptConnectionLocked(replacement);
             }
         }
 
@@ -245,9 +268,9 @@ namespace Sql
         std::lock_guard<std::mutex> lock(mutex_);
         while (!idleQueue_.empty())
         {
-            delete idleQueue_.front();
+            Connection* conn = idleQueue_.front();
             idleQueue_.pop();
-            --connectionCount_;
+            DestroyConnectionLocked(conn);
         }
 
         while (!waitQueue_.empty())
@@ -287,8 +310,7 @@ namespace Sql
 
                 if (conn->GetTempConnect() && config_.idleTimeoutSeconds < conn->GetLastSeconds())
                 {
-                    delete conn;
-                    --connectionCount_;
+                    DestroyConnectionLocked(conn);
                     continue;
                 }
 

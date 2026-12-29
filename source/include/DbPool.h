@@ -10,9 +10,11 @@
 #include <condition_variable>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <thread>
+#include <unordered_map>
 
 #include "Connection.h"
 #include "DbPoolConfig.h"
@@ -23,11 +25,13 @@ namespace Sql
     /// @brief       通用数据库连接池
     /// @details     连接池只依赖 Connection、DbPoolConfig 和 Factory，不关心具体数据库。
     ///              调用方通过 Factory 创建 MySQL / SQLite / PostgreSQL / SQL Server 的 Connection 或自己的连接实现。
+    ///              连接对象由连接池以 shared_ptr 持有；可通过 Connection::AsShared<T>() 取得指定子类的共享指针。
     /// @warning     驱动对象（Factory 捕获的资源）的生命周期必须覆盖连接池的使用期
     class DbPool
     {
     public:
         /// @brief 连接工厂：true 表示创建临时连接，返回 nullptr 表示创建/连接失败
+        /// @warning 工厂返回的指针所有权会移交给连接池；连接池会立即用 shared_ptr 接管，请勿自行用 shared_ptr 管理
         using Factory = std::function<Connection*(bool tempConnect)>;
 
         /// @brief 等待连接的回调类型：回调拿到连接后自行负责归还（ReConnection）
@@ -47,6 +51,8 @@ namespace Sql
 
         /// @brief      获取一条连接
         /// @return     连接对象；没有空闲连接且已达上限或创建失败时返回 nullptr
+        /// @note       连接池持有连接的所有权；可通过 Connection::AsShared<T>() 获取共享该所有权的子类指针，
+        ///             但仍需调用 ReConnection() 归还
         Connection* GetConnection();
 
         /// @brief      归还连接
@@ -70,9 +76,16 @@ namespace Sql
     private:
         void MonitorLoop();
 
+        /// @brief 接管工厂返回的连接所有权（调用方须持有 mutex_）
+        Connection* AdoptConnectionLocked(Connection* conn);
+
+        /// @brief 释放连接所有权并更新连接计数（调用方须持有 mutex_）
+        void DestroyConnectionLocked(Connection* conn);
+
         DbPoolConfig config_;                           ///< 连接池配置
         Factory factory_;                               ///< 连接工厂
         std::queue<Connection*> idleQueue_;            ///< 空闲连接队列
+        std::unordered_map<Connection*, std::shared_ptr<Connection>> ownedConnections_; ///< 空闲与借出连接的所有权
         int connectionCount_ = 0;                       ///< 当前连接总数（含借出的）
         std::mutex mutex_;                              ///< 保护队列、计数和等待队列
         std::thread monitorThread_;                     ///< 监控线程

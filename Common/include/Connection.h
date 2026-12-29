@@ -7,7 +7,9 @@
 #pragma once
 
 #include <ctime>
+#include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "Common.h"
@@ -22,7 +24,7 @@ namespace Sql
     ///              各数据库适配组件都必须实现的 Ping / 执行 / 查询接口，并提供基于 QueryNoReturn 的
     ///              通用 Insert / Update / Delete / DeleteWhere 与 ExecuteDDL 辅助接口。
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
-    class Connection
+    class Connection : public std::enable_shared_from_this<Connection>
     {
     public:
         /// @brief      构造函数
@@ -33,6 +35,30 @@ namespace Sql
 
         Connection(const Connection&) = delete;
         Connection& operator=(const Connection&) = delete;
+
+        /// @brief      将当前连接向下转换为指定子类的 shared_ptr
+        /// @tparam     T 目标连接子类
+        /// @return     转换成功时返回与当前对象共享所有权的 shared_ptr；类型不匹配或对象未由 shared_ptr
+        ///             管理时返回空指针
+        /// @warning    返回的 shared_ptr 会延长连接对象生命周期，但不会自动归还连接池；
+        ///             调用方仍须按连接池约定调用 ReConnection()，归还后不得继续通过该指针访问连接
+        /// @note       通过 dynamic_cast 进行运行时类型检查，并与连接池共享同一所有权控制块
+        template <typename T>
+        std::shared_ptr<T> AsShared()
+        {
+            static_assert(std::is_base_of<Connection, T>::value, "T must derive from Sql::Connection");
+            std::shared_ptr<Connection> self = weak_from_this().lock();
+            if (!self)
+            {
+                return nullptr;
+            }
+            T* derived = dynamic_cast<T*>(self.get());
+            if (derived == nullptr)
+            {
+                return nullptr;
+            }
+            return std::shared_ptr<T>(self, derived);
+        }
 
         /// @brief      检查连接是否仍可用
         /// @return     true 正常；false 已断开或检测失败

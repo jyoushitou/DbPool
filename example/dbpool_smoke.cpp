@@ -8,6 +8,7 @@
 #include "SQLite_Connection.h"
 
 #include <cstdio>
+#include <memory>
 #include <string>
 
 namespace
@@ -71,6 +72,19 @@ int main()
     {
         return Fail("DbPool::GetConnection() returned null");
     }
+
+    std::shared_ptr<Sql::SQLite::Connection> typedConnection =
+        conn->AsShared<Sql::SQLite::Connection>();
+    if (!typedConnection || typedConnection.get() != conn || typedConnection.use_count() < 2)
+    {
+        return Fail("AsShared() did not share ownership with the pool");
+    }
+    Sql::QueryResult typedPing = typedConnection->Query("SELECT 1;");
+    if (!typedPing.ok)
+    {
+        return Fail("downcast connection shared_ptr could not execute a query");
+    }
+    typedConnection.reset();
 
     if (!conn->QueryNoReturn("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);") ||
         !conn->QueryNoReturn("INSERT INTO t (v) VALUES ('pool');"))
@@ -261,6 +275,33 @@ int main()
     if (!pool.shutdown())
     {
         return Fail("DbPool::shutdown() failed");
+    }
+
+    {
+        std::shared_ptr<Sql::SQLite::Connection> survivingConnection;
+        {
+            Sql::DbPool secondPool;
+            if (!secondPool.init(config, CreateMemorySQLite))
+            {
+                return Fail("second DbPool::init() failed");
+            }
+            Sql::Connection* leased = secondPool.GetConnection();
+            if (leased == nullptr)
+            {
+                secondPool.shutdown();
+                return Fail("second DbPool::GetConnection() returned null");
+            }
+            survivingConnection = leased->AsShared<Sql::SQLite::Connection>();
+            secondPool.ReConnection(leased);
+            if (!survivingConnection || !secondPool.shutdown())
+            {
+                return Fail("downcast connection ownership test failed");
+            }
+        }
+        if (!survivingConnection->Ping())
+        {
+            return Fail("shared_ptr did not keep the connection alive after pool destruction");
+        }
     }
 
     std::printf("dbpool generic pool smoke test passed\n");

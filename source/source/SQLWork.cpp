@@ -367,7 +367,14 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
     if (leased)
     {
         Utils::Out::Release::outMsg("获取到连接，放入到线程池队列等待执行");
-        auto* conn = static_cast<Sql::MySQL::Connection*>(leased);
+        auto conn = leased->AsShared<Sql::MySQL::Connection>();
+        if (!conn)
+        {
+            Utils::Out::Release::outErr("借出的连接不是可共享的 MySQL 连接");
+            pool->ReConnection(leased);
+            ReplyTo(session, msg_id, "服务器内部错误");
+            return;
+        }
         // 有连接：打包完整任务给线程池
         threadpool->enques([task, conn, session, msg_id]() { RunTaskAndReply(task, conn, session, msg_id); });
     }
@@ -382,7 +389,17 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
                 {
                     return;
                 }
-                auto* conn = static_cast<Sql::MySQL::Connection*>(leasedConn);
+                auto conn = leasedConn->AsShared<Sql::MySQL::Connection>();
+                if (!conn)
+                {
+                    Utils::Out::Release::outErr("等待得到的连接不是可共享的 MySQL 连接");
+                    if (pool)
+                    {
+                        pool->ReConnection(leasedConn);
+                    }
+                    ReplyTo(session, msg_id, "服务器内部错误");
+                    return;
+                }
                 Utils::Out::Release::outMsg("查看线程池是否初始化");
                 if (threadpool)
                 {
@@ -459,7 +476,7 @@ void Start()
 }
 
 // 执行任务并回复、归还连接（线程池工作线程中执行）
-void RunTaskAndReply(Sql::MySQLTask task, Sql::MySQL::Connection* conn,
+void RunTaskAndReply(Sql::MySQLTask task, std::shared_ptr<Sql::MySQL::Connection> conn,
                      std::shared_ptr<Net::Server::Session> session,
                      unsigned long long msg_id)
 {
@@ -475,7 +492,7 @@ void RunTaskAndReply(Sql::MySQLTask task, Sql::MySQL::Connection* conn,
 
     try
     {
-        reply = task(conn); // 执行特化函数
+        reply = task(conn.get()); // 执行特化函数
     }
     catch (const std::exception& e)
     {
@@ -489,7 +506,7 @@ void RunTaskAndReply(Sql::MySQLTask task, Sql::MySQL::Connection* conn,
     Utils::Out::Release::outMsg("构建完成，先归还连接");
 
     // 归还连接
-    pool->ReConnection(conn);
+    pool->ReConnection(conn.get());
 
     // 回复
     ReplyTo(session, msg_id, reply);

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -340,6 +341,21 @@ int main()
     }
 
     Sql::Connection& baseConnection = conn;
+    if (baseConnection.AsShared<Sql::SQLite::Connection>())
+    {
+        return Fail("AsShared() should reject a connection not owned by shared_ptr");
+    }
+    std::shared_ptr<InterfaceProbe> sharedProbe = std::make_shared<InterfaceProbe>(conn);
+    std::shared_ptr<InterfaceProbe> sharedProbeAgain = sharedProbe->AsShared<InterfaceProbe>();
+    if (!sharedProbeAgain || sharedProbeAgain.get() != sharedProbe.get() || sharedProbeAgain.use_count() != 2)
+    {
+        return Fail("AsShared() did not share ownership while downcasting");
+    }
+    if (sharedProbe->AsShared<Sql::SQLite::Connection>())
+    {
+        return Fail("AsShared() converted to an unrelated derived type");
+    }
+
     Sql::QueryResult selected = baseConnection.Select("id, name", "users");
     if (!HasStatus(selected, Sql::QueryStatus::Success) || selected.data.table.columns.size() != 2 ||
         selected.data.rows.size() != 3)

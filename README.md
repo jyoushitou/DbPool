@@ -35,7 +35,8 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   `Sql::SQLServer::Connection`，直接调用 MySQL C API / SQLite3 C API / libpq C API /
   ODBC C API 建立连接并执行 SQL。
 - **通用连接池**（`source/include/DbPool.h` / `source/source/DbPool.cpp`）：`Sql::DbPool` 完成预创建、
-  等待队列、空闲回收与 Ping 失败重建；`init(config, factory)` 的连接工厂用来创建各后端 `Connection`。
+  等待队列、空闲回收与 Ping 失败重建；`init(config, factory)` 的连接工厂用来创建各后端 `Connection`，
+  连接对象由连接池通过 `shared_ptr` 持有并支持向下转换。
 - **RPC 微服务**（`source/`）：使用 `Sql::DbPool` 创建连接池，通过 MySQL 适配组件提供连接，经 TCP + Protobuf 提供服务。
 
 > `Sql::Connection` 是通用单连接基类；各数据库的连接类型为 `Sql::MySQL::Connection`、
@@ -566,6 +567,29 @@ if (pool.init(poolConfig, [connectionConfig](bool tempConnect) -> Sql::Connectio
     pool.shutdown();
 }
 ```
+
+连接工厂仍返回裸指针，其所有权交给 `DbPool`；连接池会在接管时用 `shared_ptr` 管理，工厂不要同时把该指针交给其他
+`shared_ptr`。`GetConnection()` 仍返回裸指针用于借用和 `ReConnection()` 归还。
+
+连接对象提供向下转换模板 `AsShared<T>()`，用于从 `Sql::Connection` 取得具体后端的 `shared_ptr`：
+
+```cpp
+Sql::Connection* leased = pool.GetConnection();
+if (leased != nullptr)
+{
+    std::shared_ptr<Sql::MySQL::Connection> conn = leased->AsShared<Sql::MySQL::Connection>();
+    if (conn != nullptr)
+    {
+        conn->CreateAs("users_backup", "SELECT * FROM users");
+    }
+    pool.ReConnection(leased);
+}
+```
+
+`AsShared<T>()` 通过 `dynamic_cast` 做运行时类型检查，目标类型不匹配时返回空指针。返回的 `shared_ptr` 与连接池共享
+同一个所有权控制块，会真正延长连接对象生命周期；如果当前对象不是由 `shared_ptr` 管理，同样返回空指针。
+它不会自动归还连接，调用方仍须按原约定调用 `ReConnection()`。该指针只是本次借出期间的访问句柄：归还后连接可能被
+连接池重新借出，因此归还后不得继续通过该指针访问连接。
 
 ### 常用参数
 

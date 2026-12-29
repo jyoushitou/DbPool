@@ -110,7 +110,7 @@ void MySQLWork(std::shared_ptr<Net::Server::Session> session, unsigned long long
                const std::string& request_data);
 
 // 执行任务
-void RunTaskAndReply(Sql::MySQLTask task, Sql::MySQL::Connection* conn,
+void RunTaskAndReply(Sql::MySQLTask task, std::shared_ptr<Sql::MySQL::Connection> conn,
                      std::shared_ptr<Net::Server::Session> session,
                      unsigned long long msg_id);
 // 停止工作
