@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <string>
 
+#include "DbPoolBackup.h"
+
 namespace Sql
 {
     /// @brief 连接池操作返回结果
@@ -43,5 +45,6 @@ namespace Sql
         int maxSize = 8;                     ///< 最大连接数（含借出的连接）
         int idleTimeoutSeconds = 60;         ///< 临时连接最大空闲秒数
         std::size_t waitQueueMax = 1000;     ///< 等待队列上限；0 表示不允许排队
+        DbPoolBackupConfig backup;           ///< 通用备份配置（默认关闭）
     };
 } // namespace Sql

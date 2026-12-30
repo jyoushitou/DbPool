@@ -7,7 +7,10 @@
 #include "DbPool.h"
 
 #include <algorithm>
+#include <chrono>
+#include <exception>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -27,6 +30,7 @@ namespace Sql
     /// @brief 析构时停止监控，并在锁外关闭空闲连接及仍存活的借出连接
     DbPool::~DbPool()
     {
+        StopBackup();
         StopMonitor();
         if (monitorThread_.joinable())
         {
@@ -65,6 +69,11 @@ namespace Sql
             poolConfig.initSize > poolConfig.maxSize || poolConfig.idleTimeoutSeconds < 0)
         {
             Utils::Out::Release::outErr("连接池配置非法：initSize/maxSize/idleTimeoutSeconds");
+            return DbPoolResult::InvalidParam;
+        }
+        if (poolConfig.backup.enabled && poolConfig.backup.intervalSeconds == 0)
+        {
+            Utils::Out::Release::outErr("连接池配置非法：备份间隔必须大于 0");
             return DbPoolResult::InvalidParam;
         }
 
@@ -119,6 +128,7 @@ namespace Sql
                 idleQueue_.push(std::move(conn));
             }
             stop_.store(false);
+            shuttingDown_ = false;
         }
 
         monitorThread_ = std::thread(&DbPool::MonitorLoop, this);
@@ -359,6 +369,11 @@ namespace Sql
     /// @brief 停止监控并关闭全部连接；关闭时仍被借出的连接也会被强制关闭并失效
     DbPoolResult DbPool::shutdown()
     {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            shuttingDown_ = true;
+        }
+        StopBackup();
         StopMonitor();
         if (monitorThread_.joinable())
         {
@@ -376,6 +391,7 @@ namespace Sql
                 waitQueue_.pop();
             }
             connectionCreator_ = nullptr;
+            shuttingDown_ = false;
         }
 
         // 在锁外关闭底层数据库句柄；借出连接对象由调用方持有的 shared_ptr 维持生命周期
@@ -395,6 +411,225 @@ namespace Sql
 
         Utils::Out::Release::outMsg("连接池已关闭");
         return DbPoolResult::Success;
+    }
+
+    /// @brief 设置（替换）备份组件
+    void DbPool::SetBackupComponent(std::shared_ptr<DbPoolBackupBase> component)
+    {
+        std::lock_guard<std::mutex> lock(backupMutex_);
+        backupComponent_ = std::move(component);
+    }
+
+    /// @brief 启动备份任务；未注册备份组件时抛出异常
+    DbPoolResult DbPool::StartBackup(const DbPoolBackupConfig& config)
+    {
+        std::shared_ptr<DbPoolBackupBase> component;
+        {
+            std::lock_guard<std::mutex> lock(backupMutex_);
+            component = backupComponent_;
+        }
+        if (!component)
+        {
+            throw std::runtime_error("备份不可用：当前进程未加载或未注册备份组件");
+        }
+        if (config.intervalSeconds == 0)
+        {
+            Utils::Out::Release::outErr("备份配置非法：备份间隔必须大于 0");
+            return DbPoolResult::InvalidParam;
+        }
+
+        std::string componentName;
+        try
+        {
+            componentName = component->Name();
+        }
+        catch (const std::exception& ex)
+        {
+            Utils::Out::Release::outErr(std::string("获取备份组件名称失败：") + ex.what());
+            return DbPoolResult::Failed;
+        }
+        catch (...)
+        {
+            Utils::Out::Release::outErr("获取备份组件名称时发生未知异常");
+            return DbPoolResult::Failed;
+        }
+
+        // 串行化启动/停止，保证备份线程和运行状态一致
+        std::lock_guard<std::mutex> lifecycleLock(backupLifecycleMutex_);
+
+        std::any connectionConfigSnapshot;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!connectionCreator_ || shuttingDown_)
+            {
+                return DbPoolResult::NotInitialized;
+            }
+            connectionConfigSnapshot = connectionConfig_;
+        }
+
+        // 由备份组件根据当前连接池配置解析备份源
+        std::string source;
+        std::string error;
+        bool resolved = false;
+        try
+        {
+            resolved = component->ResolveSource(connectionConfigSnapshot, source, error);
+        }
+        catch (const std::exception& ex)
+        {
+            error = ex.what();
+        }
+        catch (...)
+        {
+            error = "解析备份源时发生未知异常";
+        }
+        if (!resolved)
+        {
+            Utils::Out::Release::outErr("无法启动备份：" +
+                                        (error.empty() ? "当前连接池不受已注册备份组件支持" : error));
+            return DbPoolResult::InvalidParam;
+        }
+
+        // 最终启动前重新确认连接池状态，避免与 shutdown 竞争
+        {
+            std::lock_guard<std::mutex> poolLock(mutex_);
+            if (!connectionCreator_ || shuttingDown_)
+            {
+                return DbPoolResult::NotInitialized;
+            }
+            std::lock_guard<std::mutex> backupLock(backupMutex_);
+            if (backupRunning_)
+            {
+                Utils::Out::Release::outErr("备份任务已经在运行，请先停止");
+                return DbPoolResult::AlreadyInitialized;
+            }
+            if (backupThread_.joinable())
+            {
+                // 上一次备份线程已结束且不再使用任何锁，回收其线程资源
+                backupThread_.join();
+            }
+
+            backupStatus_ = DbPoolBackupStatus{};
+            backupStatus_.component = componentName;
+            backupStop_ = false;
+            backupRunning_ = true;
+            try
+            {
+                backupThread_ = std::thread(&DbPool::BackupLoop, this, config, std::move(source),
+                                            std::move(component), componentName);
+            }
+            catch (const std::exception& ex)
+            {
+                backupRunning_ = false;
+                backupStatus_ = DbPoolBackupStatus{};
+                Utils::Out::Release::outErr(std::string("启动备份线程失败：") + ex.what());
+                return DbPoolResult::Failed;
+            }
+        }
+        Utils::Out::Release::outMsg("备份任务已启动");
+        return DbPoolResult::Success;
+    }
+
+    /// @brief 停止备份任务并等待当前备份完成
+    DbPoolResult DbPool::StopBackup()
+    {
+        std::lock_guard<std::mutex> lifecycleLock(backupLifecycleMutex_);
+        std::thread threadToJoin;
+        {
+            std::lock_guard<std::mutex> lock(backupMutex_);
+            backupStop_ = true;
+            backupCv_.notify_all();
+            if (backupThread_.joinable())
+            {
+                threadToJoin = std::move(backupThread_);
+            }
+        }
+        if (threadToJoin.joinable())
+        {
+            threadToJoin.join();
+        }
+        {
+            std::lock_guard<std::mutex> lock(backupMutex_);
+            backupRunning_ = false;
+        }
+        return DbPoolResult::Success;
+    }
+
+    /// @brief 读取备份任务是否正在运行
+    bool DbPool::IsBackupRunning()
+    {
+        std::lock_guard<std::mutex> lock(backupMutex_);
+        return backupRunning_;
+    }
+
+    /// @brief 获取备份状态快照
+    DbPoolBackupStatus DbPool::GetBackupStatus()
+    {
+        std::lock_guard<std::mutex> lock(backupMutex_);
+        DbPoolBackupStatus status = backupStatus_;
+        status.running = backupRunning_;
+        return status;
+    }
+
+    /// @brief 立即备份一次，之后按配置间隔周期备份，直到收到停止请求
+    void DbPool::BackupLoop(DbPoolBackupConfig config, std::string sourcePath,
+                            std::shared_ptr<DbPoolBackupBase> component, std::string componentName)
+    {
+        while (true)
+        {
+            {
+                std::lock_guard<std::mutex> lock(backupMutex_);
+                if (backupStop_)
+                {
+                    break;
+                }
+            }
+
+            std::string backupFile;
+            std::string error;
+            bool succeeded = false;
+            try
+            {
+                succeeded = component->Backup(sourcePath, config, backupFile, error);
+            }
+            catch (const std::exception& ex)
+            {
+                error = ex.what();
+            }
+            catch (...)
+            {
+                error = "备份过程中发生未知异常";
+            }
+
+            const std::string failure = error.empty() ? std::string("未知错误") : error;
+            {
+                std::lock_guard<std::mutex> lock(backupMutex_);
+                backupStatus_.lastSucceeded = succeeded;
+                backupStatus_.lastError = succeeded ? std::string() : failure;
+                if (succeeded)
+                {
+                    backupStatus_.lastBackupOutput = backupFile;
+                }
+            }
+            if (succeeded)
+            {
+                Utils::Out::Release::outMsg(componentName + " 备份成功：" + backupFile);
+            }
+            else
+            {
+                Utils::Out::Release::outErr(componentName + " 备份失败：" + failure);
+            }
+
+            std::unique_lock<std::mutex> lock(backupMutex_);
+            if (backupCv_.wait_for(lock, std::chrono::seconds(config.intervalSeconds),
+                                   [this]() { return backupStop_; }))
+            {
+                break;
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(backupMutex_);
+        backupRunning_ = false;
     }
 
     /// @brief 周期巡检空闲队列并回收超时临时连接，同时清理失效借出记录

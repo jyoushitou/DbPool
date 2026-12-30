@@ -3,7 +3,9 @@
 #   dbpool_demo              独立演示程序（DBPOOL_BUILD_EXAMPLE + dbpool_mysql）
 #   dbpool_smoke             MySQL 适配组件 + 通用连接池（DBPOOL_BUILD_TESTS + dbpool_mysql）
 #   dbpool_sqlite_smoke      SQLite 单连接真实读写（DBPOOL_BUILD_TESTS + dbpool_sqlite）
+#   dbpool_sqlite_backup_smoke 通用备份接口的 SQLite 实现与组件替换（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_pool_smoke        DbPool 通用连接池（DBPOOL_BUILD_TESTS + dbpool_sqlite）
+#   dbpool_backup_unavailable_smoke 未注册备份组件抛异常、自定义组件注册与清除（仅 dbpool_core）
 #   dbpool_postgresql_smoke  PostgreSQL 单连接链接与未连接状态（DBPOOL_BUILD_TESTS + dbpool_postgresql）
 #   dbpool_sqlserver_smoke   SQL Server ODBC 单连接（DBPOOL_BUILD_TESTS + dbpool_sqlserver）
 # ============================================================================
@@ -47,6 +49,12 @@ if(DBPOOL_BUILD_EXAMPLE AND TARGET dbpool_mysql)
 endif()
 
 if(DBPOOL_BUILD_TESTS)
+    # 仅链接核心：未注册备份组件时启动备份必须抛异常，并可注册/清除自定义组件
+    add_executable(dbpool_backup_unavailable_smoke backup_unavailable_smoke.cpp)
+    target_link_libraries(dbpool_backup_unavailable_smoke PRIVATE dbpool_core)
+    dbpool_copy_runtime(dbpool_backup_unavailable_smoke)
+    add_test(NAME dbpool_backup_unavailable_smoke COMMAND dbpool_backup_unavailable_smoke)
+
     if(TARGET dbpool_mysql)
         # MySQL 适配组件 + 通用连接池（不连库）
         add_executable(dbpool_smoke smoke.cpp)
@@ -67,6 +75,12 @@ if(DBPOOL_BUILD_TESTS)
         target_link_libraries(dbpool_pool_smoke PRIVATE dbpool_sqlite)
         dbpool_copy_runtime(dbpool_pool_smoke)
         add_test(NAME dbpool_pool_smoke COMMAND dbpool_pool_smoke)
+
+        # 通用备份接口：SQLite 实现、默认关闭、定时任务、保留策略、失败状态与组件替换
+        add_executable(dbpool_sqlite_backup_smoke sqlite_backup_smoke.cpp)
+        target_link_libraries(dbpool_sqlite_backup_smoke PRIVATE dbpool_sqlite)
+        dbpool_copy_runtime(dbpool_sqlite_backup_smoke)
+        add_test(NAME dbpool_sqlite_backup_smoke COMMAND dbpool_sqlite_backup_smoke)
     endif()
 
     if(TARGET dbpool_postgresql)

@@ -38,6 +38,11 @@ namespace Sql::SQLite
         /// @return     true 成功；false 失败（内部会关闭半开句柄）
         bool Connect(const Config& config);
 
+        /// @brief      向 DbPool 注册 SQLite 备份组件
+        /// @note       SQLite 适配组件加载时自动调用，DbPool::init<Connection>() 也会确保注册；
+        ///             业务层通常无需直接调用
+        static void RegisterBackupComponent();
+
         /// @brief      检查连接是否可用（执行 SELECT 1）
         bool Ping() override;
 

@@ -145,6 +145,7 @@ endfunction()
 set(DBPOOL_CORE_PUBLIC_HEADERS
     "${DBPOOL_SOURCE_ROOT}/Common/include/Common.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/Connection.h"
+    "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolBackup.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolConfig.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/QueryResult.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/QueryTable.h"
@@ -152,6 +153,7 @@ set(DBPOOL_CORE_PUBLIC_HEADERS
 
 add_library(dbpool_core ${_dbpool_library_type}
     "${DBPOOL_SOURCE_ROOT}/Common/source/Connection.cpp"
+    "${DBPOOL_SOURCE_ROOT}/Common/source/DbPoolBackupBase.cpp"
     "${DBPOOL_SOURCE_ROOT}/source/source/DbPool.cpp"
     ${DBPOOL_CORE_PUBLIC_HEADERS})
 dbpool_configure_target(dbpool_core dbpool_core core)
@@ -242,6 +244,7 @@ if(DBPOOL_HAS_SQLITE)
     file(GLOB DBPOOL_SQLITE_PUBLIC_HEADERS CONFIGURE_DEPENDS "${DBPOOL_SOURCE_ROOT}/SQLite/include/*.h")
     add_library(dbpool_sqlite ${_dbpool_library_type}
         "${DBPOOL_SOURCE_ROOT}/SQLite/source/SQLite_Connection.cpp"
+        "${DBPOOL_SOURCE_ROOT}/SQLite/source/SQLite_Backup.cpp"
         ${DBPOOL_SQLITE_PUBLIC_HEADERS})
     dbpool_configure_target(dbpool_sqlite dbpool_sqlite sqlite)
     target_include_directories(dbpool_sqlite

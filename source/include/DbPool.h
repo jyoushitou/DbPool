@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <queue>
+#include <string>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -25,6 +26,31 @@
 
 namespace Sql
 {
+    namespace Detail
+    {
+        /// @brief 判断连接类型是否提供备份组件注册函数
+        template <typename T, typename = void>
+        struct HasBackupComponentRegistration : std::false_type
+        {
+        };
+
+        template <typename T>
+        struct HasBackupComponentRegistration<T, std::void_t<decltype(T::RegisterBackupComponent())>>
+            : std::true_type
+        {
+        };
+
+        /// @brief 适配组件提供注册函数时，在初始化连接池前注册备份组件
+        template <typename TConnection>
+        void RegisterBackupComponentIfAvailable()
+        {
+            if constexpr (HasBackupComponentRegistration<TConnection>::value)
+            {
+                TConnection::RegisterBackupComponent();
+            }
+        }
+    } // namespace Detail
+
     /// @class       DbPool
     /// @brief       通用数据库连接池（懒汉单例）
     /// @details     连接池只依赖 Connection、DbPoolConfig 与后端连接配置类型，不关心具体数据库实现。
@@ -33,6 +59,8 @@ namespace Sql
     ///              池内直接保存 DbPoolConfig，并以类型擦除方式保存完整的后端连接配置副本。
     ///              空闲连接由池以 shared_ptr 强持有；借出期间池只保存 weak_ptr，连接由调用方通过 shared_ptr 持有。
     ///              后台监控线程按 idleTimeoutSeconds 回收临时空闲连接，并清理已失效的借出记录。
+    ///              通用备份默认关闭；备份组件由适配组件注册（SQLite 适配组件提供 SQLite 实现），
+    ///              也可通过 SetBackupComponent() 替换，核心库不依赖具体备份实现。
     ///              池内队列与借出记录由 mutex_ 保护；可通过 Connection::AsShared<T>() 获取子类共享指针。
     /// @warning     连接对象本身非线程安全，同一条连接同一时刻只能由一个线程使用
     /// @warning     数据库客户端驱动/运行库的生命周期必须覆盖连接池的使用期；
@@ -62,11 +90,15 @@ namespace Sql
         /// @param[in]  poolConfig       连接池配置
         /// @param[in]  connectionConfig 后端连接配置
         /// @return     Success 初始化成功；InvalidParam 配置非法；AlreadyInitialized 连接池已经初始化；
-        ///             Failed 预创建连接失败
-        /// @warning    TConnection 必须是完整类型，调用方需要包含对应适配组件的头文件；
+        ///             Failed 预创建连接失败；启用备份后，也会返回备份启动失败的结果
+        /// @throw      std::runtime_error 启用备份但未加载或未注册备份组件；
+       /// @warning    TConnection 必须是完整类型，调用方需要包含对应适配组件的头文件；
         ///             TConfig 必须可拷贝构造，connectionConfig 会被复制并用 std::any 保存在连接池中
         /// @note       初始化时使用 std::make_shared<TConnection>(false) 创建 initSize 条常驻连接并调用
-        ///             Connect(connectionConfig)；临时连接和 Ping 失败后的重建也使用同一份配置副本
+        ///             Connect(connectionConfig)；临时连接和 Ping 失败后的重建也使用同一份配置副本。
+        ///             若 TConnection 提供 static void RegisterBackupComponent()，初始化前会调用它注册备份组件。
+        ///             poolConfig.backup.enabled 为 true 时，初始化成功后自动启动备份；
+        ///             备份启动失败会关闭本次初始化的连接池并返回对应结果或抛出异常
         template <typename TConnection, typename TConfig>
         DbPoolResult init(const DbPoolConfig& poolConfig, const TConfig& connectionConfig)
         {
@@ -74,6 +106,7 @@ namespace Sql
                           "TConnection must derive from Sql::Connection");
             static_assert(std::is_constructible<TConnection, bool>::value,
                           "TConnection must be constructible from bool");
+            Detail::RegisterBackupComponentIfAvailable<TConnection>();
 
             std::any storedConfig = connectionConfig;
             ConnectionCreator creator = [](bool tempConnect, const std::any& config) -> std::shared_ptr<Connection>
@@ -86,7 +119,27 @@ namespace Sql
                 }
                 return conn;
             };
-            return initImpl(poolConfig, std::move(storedConfig), std::move(creator));
+            DbPoolResult result = initImpl(poolConfig, std::move(storedConfig), std::move(creator));
+            if (result != DbPoolResult::Success || !poolConfig.backup.enabled)
+            {
+                return result;
+            }
+
+            DbPoolResult backupResult = DbPoolResult::Failed;
+            try
+            {
+                backupResult = StartBackup(poolConfig.backup);
+            }
+            catch (...)
+            {
+                shutdown();
+                throw;
+            }
+            if (backupResult != DbPoolResult::Success)
+            {
+                shutdown();
+            }
+            return backupResult;
         }
 
         /// @brief      获取一条连接
@@ -123,16 +176,45 @@ namespace Sql
 
         /// @brief      关闭连接池
         /// @return     Success 没有未归还的借出连接；ClosedWithBorrowed 关闭时仍有调用方持有借出连接
-        /// @note       停止并等待监控线程退出，释放空闲连接，清空等待队列，并调用 Connection::Close() 关闭
-        ///             仍存活的借出连接。关闭后这些连接立即失效，即使返回 false 也不能继续使用；对象内存在调用方
-        ///             释放最后一个 shared_ptr 后回收。关闭后必须重新 init 才能再次借出连接
+        /// @note       先停止备份任务，再停止并等待监控线程退出，释放空闲连接，清空等待队列，并调用
+        ///             Connection::Close() 关闭仍存活的借出连接。关闭后这些连接立即失效，即使返回
+        ///             ClosedWithBorrowed 也不能继续使用；对象内存在调用方释放最后一个 shared_ptr 后回收。
+        ///             关闭后必须重新 init 才能再次借出连接
         DbPoolResult shutdown();
+
+        /// @brief      设置（替换）备份组件
+        /// @param[in]  component 备份组件；为空表示清除备份实现
+        /// @note       适配组件加载时通常已自动注册；可在 init 之后调用本接口替换为自定义组件。
+        ///             替换不会中断正在执行的备份任务，新组件在下一次 StartBackup() 时生效
+        void SetBackupComponent(std::shared_ptr<DbPoolBackupBase> component);
+
+        /// @brief      启动备份任务
+        /// @param[in]  config 备份配置；intervalSeconds 必须大于 0
+        /// @return     Success 启动成功；InvalidParam 配置非法，或当前连接池无法由已注册备份组件处理；
+        ///             AlreadyInitialized 备份任务已在运行；NotInitialized 连接池未初始化或已关闭；
+        ///             Failed 备份线程创建失败
+        /// @throw      std::runtime_error 当前进程未加载或未注册备份组件
+        /// @note       启动后立即执行一次备份，之后按 intervalSeconds 周期执行；备份输出位置、保留策略以及
+        ///             支持的连接类型由注册的 DbPoolBackupBase 实现决定。enabled 仅控制 init 时是否
+        ///             自动启动，显式调用本接口总会启动
+        DbPoolResult StartBackup(const DbPoolBackupConfig& config);
+
+        /// @brief      停止备份任务
+        /// @return     Success 已停止或原本未运行
+        /// @note       会等待当前正在执行的备份完成后再返回
+        DbPoolResult StopBackup();
+
+        /// @brief      查询备份任务是否正在运行
+        bool IsBackupRunning();
+
+        /// @brief      获取备份状态快照
+        DbPoolBackupStatus GetBackupStatus();
 
     private:
         /// @brief 禁止外部构造单例
         DbPool() = default;
 
-        /// @brief 禁止外部析构单例；析构时关闭仍存活的空闲与借出连接
+        /// @brief 禁止外部析构单例；析构时停止备份并关闭仍存活的空闲与借出连接
         ~DbPool();
 
         /// @brief 内部连接创建函数类型：参数为是否临时连接和已保存的后端配置
@@ -158,6 +240,10 @@ namespace Sql
         /// @return     等待在锁外关闭的连接列表
         std::vector<std::shared_ptr<Connection>> TakeConnectionsLocked(bool& hadBorrowed);
 
+        /// @brief 备份线程主循环：立即备份一次，之后按间隔周期备份
+        void BackupLoop(DbPoolBackupConfig config, std::string sourcePath,
+                        std::shared_ptr<DbPoolBackupBase> component, std::string componentName);
+
         DbPoolConfig poolConfig_;                                                      ///< 连接池配置
         std::any connectionConfig_;                                                    ///< 完整后端连接配置副本
         ConnectionCreator connectionCreator_;                                          ///< 模板 init 绑定的连接创建函数
@@ -168,5 +254,14 @@ namespace Sql
         std::atomic<bool> stop_{false};      ///< 监控线程停止标志
         std::condition_variable monitorCv_;  ///< 唤醒监控线程退出等待
         std::queue<WaitCallback> waitQueue_; ///< 等待连接的回调队列
+        std::mutex backupMutex_;                                 ///< 保护备份组件、状态与停止标志
+        std::mutex backupLifecycleMutex_;                        ///< 串行化备份的启动与停止
+        std::shared_ptr<DbPoolBackupBase> backupComponent_;      ///< 当前备份组件
+        DbPoolBackupStatus backupStatus_;                        ///< 最近一次备份结果
+        std::thread backupThread_;                               ///< 备份线程
+        std::condition_variable backupCv_;                       ///< 唤醒备份线程退出等待
+        bool backupStop_ = false;                                ///< 备份线程停止标志
+        bool backupRunning_ = false;                             ///< 备份任务是否正在运行
+        bool shuttingDown_ = false;                              ///< shutdown 正在执行，阻止新的备份启动
     };
 } // namespace Sql
