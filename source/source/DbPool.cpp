@@ -7,6 +7,7 @@
 #include "DbPool.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <deque>
@@ -61,6 +62,21 @@ namespace Sql
         {
             QueryResult result;
             std::list<RowKey>::iterator lru;
+            Clock::time_point lastUsed;
+        };
+
+        struct CachedQueryRow
+        {
+            QueryRow row;
+            Clock::time_point lastUsed;
+        };
+
+        struct CachedQuery
+        {
+            QueryResult header;
+            std::vector<CachedQueryRow> rows;
+            std::list<std::string>::iterator lru;
+            Clock::time_point lastUsed;
         };
 
         struct ModificationBucket
@@ -79,6 +95,8 @@ namespace Sql
         std::mutex mutex_;
         std::unordered_map<RowKey, CachedRow, RowKeyHash> rows_;
         std::list<RowKey> lru_;
+        std::unordered_map<std::string, CachedQuery> queryCache_;
+        std::list<std::string> queryLru_;
         std::unordered_map<std::string, ModificationRecord> modifications_;
         std::unordered_set<std::string> hotTables_;
 
@@ -89,6 +107,8 @@ namespace Sql
             config_ = config;
             rows_.clear();
             lru_.clear();
+            queryCache_.clear();
+            queryLru_.clear();
             modifications_.clear();
             hotTables_.clear();
         }
@@ -107,6 +127,14 @@ namespace Sql
             {
                 return false;
             }
+            const Clock::time_point now = Clock::now();
+            if (now - it->second.lastUsed >= std::chrono::seconds(config_.cacheTtlSeconds))
+            {
+                lru_.erase(it->second.lru);
+                rows_.erase(it);
+                return false;
+            }
+            it->second.lastUsed = now;
             if (it->second.lru != lru_.begin())
             {
                 lru_.splice(lru_.begin(), lru_, it->second.lru);
@@ -130,9 +158,11 @@ namespace Sql
             }
 
             const auto existing = rows_.find(key);
+            const Clock::time_point now = Clock::now();
             if (existing != rows_.end())
             {
                 existing->second.result = std::move(result);
+                existing->second.lastUsed = now;
                 if (existing->second.lru != lru_.begin())
                 {
                     lru_.splice(lru_.begin(), lru_, existing->second.lru);
@@ -146,7 +176,89 @@ namespace Sql
                 lru_.pop_back();
             }
             lru_.push_front(key);
-            rows_.emplace(key, CachedRow{std::move(result), lru_.begin()});
+            rows_.emplace(key, CachedRow{std::move(result), lru_.begin(), now});
+        }
+
+        /// @brief 尝试命中 SQL 查询结果缓存；未启用或不存在时返回 false
+        bool GetQuery(const std::string& sql, QueryResult& result)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled)
+            {
+                return false;
+            }
+            const Clock::time_point now = Clock::now();
+            const auto it = queryCache_.find(sql);
+            if (it == queryCache_.end())
+            {
+                return false;
+            }
+            CachedQuery& entry = it->second;
+            if (!IsQueryEntryValid(entry, now))
+            {
+                queryLru_.erase(entry.lru);
+                queryCache_.erase(it);
+                return false;
+            }
+            entry.lastUsed = now;
+            for (CachedQueryRow& row : entry.rows)
+            {
+                row.lastUsed = now;
+            }
+            if (entry.lru != queryLru_.begin())
+            {
+                queryLru_.splice(queryLru_.begin(), queryLru_, entry.lru);
+            }
+            result = entry.header;
+            result.data.rows.clear();
+            result.data.rows.reserve(entry.rows.size());
+            for (const CachedQueryRow& row : entry.rows)
+            {
+                result.data.rows.push_back(row.row);
+            }
+            return true;
+        }
+
+        /// @brief 按行写入 SQL 查询结果缓存，按条目数执行 LRU 淘汰
+        void PutQuery(const std::string& sql, QueryResult result)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled || config_.maxCachedQueries == 0)
+            {
+                return;
+            }
+            const Clock::time_point now = Clock::now();
+            PurgeExpiredQueriesLocked(now);
+
+            CachedQuery entry;
+            entry.header = result;
+            entry.header.data.rows.clear();
+            entry.rows.reserve(result.data.rows.size());
+            for (const QueryRow& row : result.data.rows)
+            {
+                entry.rows.push_back(CachedQueryRow{row, now});
+            }
+            entry.lastUsed = now;
+
+            const auto existing = queryCache_.find(sql);
+            if (existing != queryCache_.end())
+            {
+                entry.lru = existing->second.lru;
+                existing->second = std::move(entry);
+                if (existing->second.lru != queryLru_.begin())
+                {
+                    queryLru_.splice(queryLru_.begin(), queryLru_, existing->second.lru);
+                }
+                return;
+            }
+            while (queryCache_.size() >= config_.maxCachedQueries && !queryLru_.empty())
+            {
+                queryCache_.erase(queryLru_.back());
+                queryLru_.pop_back();
+            }
+            queryLru_.push_front(sql);
+            entry.lru = queryLru_.begin();
+            queryCache_.emplace(sql, std::move(entry));
         }
 
         /// @brief 成功修改表后清除该表行缓存并记录一次最近修改
@@ -159,6 +271,7 @@ namespace Sql
             }
 
             InvalidateTableLocked(table);
+            ClearQueryCacheLocked();
             const Clock::time_point now = Clock::now();
             ModificationRecord& record = modifications_[table];
             record.lastModification = now;
@@ -178,6 +291,18 @@ namespace Sql
         {
             std::lock_guard<std::mutex> lock(mutex_);
             InvalidateTableLocked(table);
+            ClearQueryCacheLocked();
+        }
+
+        /// @brief 清空全部缓存数据但保留修改频率统计
+        void InvalidateAllData()
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            rows_.clear();
+            lru_.clear();
+            queryCache_.clear();
+            queryLru_.clear();
+            hotTables_.clear();
         }
 
         /// @brief 清空全部缓存行与修改频率统计
@@ -186,11 +311,63 @@ namespace Sql
             std::lock_guard<std::mutex> lock(mutex_);
             rows_.clear();
             lru_.clear();
+            queryCache_.clear();
+            queryLru_.clear();
             modifications_.clear();
             hotTables_.clear();
         }
 
     private:
+        bool IsQueryEntryValid(const CachedQuery& entry, const Clock::time_point& now) const
+        {
+            const auto ttl = std::chrono::seconds(config_.cacheTtlSeconds);
+            if (now - entry.lastUsed >= ttl)
+            {
+                return false;
+            }
+            for (const CachedQueryRow& row : entry.rows)
+            {
+                if (now - row.lastUsed >= ttl)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void PurgeExpiredRowsLocked(const Clock::time_point& now)
+        {
+            const auto ttl = std::chrono::seconds(config_.cacheTtlSeconds);
+            for (auto it = rows_.begin(); it != rows_.end();)
+            {
+                if (now - it->second.lastUsed >= ttl)
+                {
+                    lru_.erase(it->second.lru);
+                    it = rows_.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+        }
+
+        void PurgeExpiredQueriesLocked(const Clock::time_point& now)
+        {
+            for (auto it = queryCache_.begin(); it != queryCache_.end();)
+            {
+                if (!IsQueryEntryValid(it->second, now))
+                {
+                    queryLru_.erase(it->second.lru);
+                    it = queryCache_.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+        }
+
         void InvalidateTableLocked(const std::string& table)
         {
             for (auto it = rows_.begin(); it != rows_.end();)
@@ -207,10 +384,17 @@ namespace Sql
             }
         }
 
+        void ClearQueryCacheLocked()
+        {
+            queryCache_.clear();
+            queryLru_.clear();
+        }
+
         /// @brief 按滑动时间窗更新热点表集合，并移除不再属于热点表的缓存行
         void RefreshHotTablesLocked()
         {
             const Clock::time_point now = Clock::now();
+            PurgeExpiredRowsLocked(now);
             const auto window = std::chrono::seconds(config_.hotWindowSeconds);
 
             struct TableHeat
@@ -418,6 +602,36 @@ namespace Sql
             result.error = error;
             return result;
         }
+
+        /// @brief 判断 SQL 是否是以 SELECT 开头的结果集查询（忽略前导空白）
+        bool IsSelectStatement(const std::string& sql)
+        {
+            std::size_t pos = 0;
+            while (pos < sql.size() && std::isspace(static_cast<unsigned char>(sql[pos])))
+            {
+                ++pos;
+            }
+            static constexpr char keyword[] = "select";
+            constexpr std::size_t keywordLength = 6;
+            if (sql.size() - pos < keywordLength)
+            {
+                return false;
+            }
+            for (std::size_t i = 0; i < keywordLength; ++i)
+            {
+                if (std::tolower(static_cast<unsigned char>(sql[pos + i])) != keyword[i])
+                {
+                    return false;
+                }
+            }
+            const std::size_t next = pos + keywordLength;
+            if (next == sql.size())
+            {
+                return false;
+            }
+            const unsigned char following = static_cast<unsigned char>(sql[next]);
+            return std::isspace(following) || following == '*' || following == '(';
+        }
     } // namespace
 
     /// @brief 构造连接池单例及其内部缓存状态
@@ -483,9 +697,11 @@ namespace Sql
         }
         if (poolConfig.cache.enabled &&
             (poolConfig.cache.hotWindowSeconds == 0 || poolConfig.cache.hotTableCount == 0 ||
-             poolConfig.cache.maxCachedRows == 0))
+             poolConfig.cache.maxCachedRows == 0 || poolConfig.cache.maxCachedQueries == 0 ||
+             poolConfig.cache.cacheTtlSeconds == 0))
         {
-            Utils::Out::Release::outErr("连接池配置非法：缓存时间窗、热点表数量和缓存行数必须大于 0");
+            Utils::Out::Release::outErr(
+                "连接池配置非法：缓存时间窗、热点表数量、缓存行数、查询缓存条目数和缓存过期时间必须大于 0");
             return DbPoolResult::InvalidParam;
         }
 
@@ -715,6 +931,58 @@ namespace Sql
         if (cb)
         {
             cb(std::move(conn)); // 借出记录转移给等待回调，回调返回后由回调负责归还
+        }
+        return result;
+    }
+
+    /// @brief 先查 SQL 查询结果缓存，未命中再自动借出连接执行查询
+    QueryResult DbPool::Query(const std::string& sql, bool* cacheHit)
+    {
+        if (cacheHit != nullptr)
+        {
+            *cacheHit = false;
+        }
+        const bool cacheable = IsSelectStatement(sql);
+        if (cacheable)
+        {
+            QueryResult cachedResult;
+            if (cacheState_->GetQuery(sql, cachedResult))
+            {
+                if (cacheHit != nullptr)
+                {
+                    *cacheHit = true;
+                }
+                return cachedResult;
+            }
+        }
+
+        std::shared_ptr<Connection> connection = GetConnection();
+        if (!connection)
+        {
+            return MakeQueryError(QueryStatus::NotConnected, "无法获取连接：连接池未初始化、已关闭或没有空闲连接");
+        }
+        ConnectionLease lease(*this, std::move(connection));
+        QueryResult result = lease->Query(sql);
+        if (result.ok && cacheable)
+        {
+            cacheState_->PutQuery(sql, result);
+        }
+        return result;
+    }
+
+    /// @brief 自动借出连接并执行不返回结果集的 SQL；成功后清空已缓存的数据
+    bool DbPool::QueryNoReturn(const std::string& sql)
+    {
+        std::shared_ptr<Connection> connection = GetConnection();
+        if (!connection)
+        {
+            return false;
+        }
+        ConnectionLease lease(*this, std::move(connection));
+        const bool result = lease->QueryNoReturn(sql);
+        if (result)
+        {
+            cacheState_->InvalidateAllData();
         }
         return result;
     }

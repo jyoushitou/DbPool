@@ -49,7 +49,8 @@ int main()
 
     Sql::DbPoolCacheConfig defaults;
     if (!defaults.enabled || defaults.hotWindowSeconds == 0 || defaults.hotTableCount == 0 ||
-        defaults.maxCachedRows == 0)
+        defaults.maxCachedRows == 0 || defaults.maxCachedQueries == 0 ||
+        defaults.cacheTtlSeconds != 24U * 60U * 60U)
     {
         return Fail("unexpected cache default configuration");
     }
@@ -74,6 +75,18 @@ int main()
     if (pool.init<Sql::SQLite::Connection>(invalidConfig, sqliteConfig) != Sql::DbPoolResult::InvalidParam)
     {
         return Fail("cache configuration with zero hot window should be rejected");
+    }
+    invalidConfig = config;
+    invalidConfig.cache.maxCachedQueries = 0;
+    if (pool.init<Sql::SQLite::Connection>(invalidConfig, sqliteConfig) != Sql::DbPoolResult::InvalidParam)
+    {
+        return Fail("cache configuration with zero query cache entries should be rejected");
+    }
+    invalidConfig = config;
+    invalidConfig.cache.cacheTtlSeconds = 0;
+    if (pool.init<Sql::SQLite::Connection>(invalidConfig, sqliteConfig) != Sql::DbPoolResult::InvalidParam)
+    {
+        return Fail("cache configuration with zero TTL should be rejected");
     }
     if (pool.init<Sql::SQLite::Connection>(config, sqliteConfig) != Sql::DbPoolResult::Success)
     {
@@ -122,6 +135,18 @@ int main()
     if (!direct.ok || Cell(direct, 0, 0) != "3")
     {
         return Fail("cached inserts were not written through to the database");
+    }
+
+    bool queryHit = true;
+    Sql::QueryResult queryResult = pool.Query("SELECT name FROM items WHERE id = 1;", &queryHit);
+    if (!queryResult.ok || queryHit || Cell(queryResult, 0, 0) != "one")
+    {
+        return Fail("first DbPool::Query() should miss the query cache");
+    }
+    queryResult = pool.Query("SELECT name FROM items WHERE id = 1;", &queryHit);
+    if (!queryResult.ok || !queryHit || Cell(queryResult, 0, 0) != "one")
+    {
+        return Fail("second DbPool::Query() should hit the query cache");
     }
 
     bool hit = true;
@@ -182,6 +207,12 @@ int main()
     if (!direct.ok || Cell(direct, 0, 0) != "ONE")
     {
         return Fail("cached update was not written through to the database");
+    }
+    queryHit = true;
+    queryResult = pool.Query("SELECT name FROM items WHERE id = 1;", &queryHit);
+    if (!queryResult.ok || queryHit || Cell(queryResult, 0, 0) != "ONE")
+    {
+        return Fail("cached update did not invalidate the query cache");
     }
 
     if (pool.DeleteCachedRow("items", {{"id", "2"}}) != Sql::DbResult::Success)
@@ -360,6 +391,75 @@ int main()
         return Fail("shutdown() after cache time-window test failed");
     }
 
+    // 短 TTL 验证：查询结果按行缓存，整组行命中才返回；每次命中刷新时间
+    config.cache.hotWindowSeconds = 60;
+    config.cache.cacheTtlSeconds = 2;
+    if (pool.init<Sql::SQLite::Connection>(config, sqliteConfig) != Sql::DbPoolResult::Success)
+    {
+        return Fail("DbPool::init() for cache TTL test failed");
+    }
+    const std::string multiRowSql = "SELECT id, name FROM items ORDER BY id;";
+    queryHit = true;
+    queryResult = pool.Query(multiRowSql, &queryHit);
+    if (!queryResult.ok || queryHit || queryResult.data.rows.size() < 2)
+    {
+        return Fail("first multi-row query should miss the query cache");
+    }
+    queryHit = false;
+    queryResult = pool.Query(multiRowSql, &queryHit);
+    if (!queryResult.ok || !queryHit || queryResult.data.rows.size() < 2)
+    {
+        return Fail("multi-row query should hit the row-split query cache");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    queryHit = false;
+    queryResult = pool.Query(multiRowSql, &queryHit);
+    if (!queryResult.ok || !queryHit)
+    {
+        return Fail("multi-row query cache should hit before TTL expiry");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    queryHit = false;
+    queryResult = pool.Query(multiRowSql, &queryHit);
+    if (!queryResult.ok || !queryHit)
+    {
+        return Fail("using the query cache should refresh its row TTL");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2200));
+    queryHit = true;
+    queryResult = pool.Query(multiRowSql, &queryHit);
+    if (!queryResult.ok || queryHit)
+    {
+        return Fail("row-split query cache should expire after TTL");
+    }
+
+    if (insertItem("6", "six", "60") != Sql::DbResult::Success)
+    {
+        return Fail("cached insert for row-cache TTL test failed");
+    }
+    hit = true;
+    row1 = readRow("items", {{"id", "1"}}, hit);
+    if (!row1.ok || hit)
+    {
+        return Fail("items row 1 should miss before primary-key row TTL test");
+    }
+    row1 = readRow("items", {{"id", "1"}}, hit);
+    if (!row1.ok || !hit)
+    {
+        return Fail("items row 1 should hit before primary-key row TTL test");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2200));
+    hit = true;
+    row1 = readRow("items", {{"id", "1"}}, hit);
+    if (!row1.ok || hit)
+    {
+        return Fail("primary-key row cache should expire after TTL");
+    }
+    if (pool.shutdown() != Sql::DbPoolResult::Success)
+    {
+        return Fail("shutdown() after cache TTL test failed");
+    }
+
     config.cache.enabled = false;
     if (pool.init<Sql::SQLite::Connection>(config, sqliteConfig) != Sql::DbPoolResult::Success)
     {
@@ -375,6 +475,17 @@ int main()
     if (!row1.ok || hit)
     {
         return Fail("cache-disabled read unexpectedly hit the cache");
+    }
+    queryHit = true;
+    queryResult = pool.Query("SELECT name FROM items WHERE id = 1;", &queryHit);
+    if (!queryResult.ok || queryHit || Cell(queryResult, 0, 0) != "ONE")
+    {
+        return Fail("cache-disabled DbPool::Query() failed");
+    }
+    queryResult = pool.Query("SELECT name FROM items WHERE id = 1;", &queryHit);
+    if (!queryResult.ok || queryHit)
+    {
+        return Fail("cache-disabled DbPool::Query() unexpectedly hit the cache");
     }
     if (pool.shutdown() != Sql::DbPoolResult::Success)
     {

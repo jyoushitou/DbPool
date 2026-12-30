@@ -56,10 +56,92 @@ int main()
     {
         return Fail("DbPool::Instance() returned different instances");
     }
+    bool queryHit = true;
+    Sql::QueryResult notReady = pool.Query("SELECT 1;", &queryHit);
+    if (notReady.ok || notReady.status != Sql::QueryStatus::NotConnected || notReady.error.empty() || queryHit ||
+        pool.QueryNoReturn("SELECT 1;"))
+    {
+        return Fail("DbPool query APIs should fail before init");
+    }
     if (pool.init<Sql::SQLite::Connection>(config, sqliteConfig) != Sql::DbPoolResult::Success)
     {
         return Fail("DbPool::init() failed");
     }
+
+    queryHit = true;
+    Sql::QueryResult quick = pool.Query("SELECT 1 AS value;", &queryHit);
+    if (!quick.ok || quick.status != Sql::QueryStatus::Success || quick.data.rows.size() != 1 ||
+        quick.data.rows[0].size() != 1 || !quick.data.rows[0][0].has_value() ||
+        *quick.data.rows[0][0] != "1" || queryHit)
+    {
+        return Fail("first DbPool::Query() should miss the query cache");
+    }
+    queryHit = false;
+    quick = pool.Query("SELECT 1 AS value;", &queryHit);
+    if (!quick.ok || !queryHit)
+    {
+        return Fail("second DbPool::Query() should hit the query cache");
+    }
+
+    std::shared_ptr<Sql::Connection> heldConnection = pool.GetConnection();
+    if (!heldConnection)
+    {
+        return Fail("DbPool::GetConnection() failed while checking query cache");
+    }
+    bool heldCacheHit = false;
+    quick = pool.Query("SELECT 1 AS value;", &heldCacheHit);
+    if (!quick.ok || !heldCacheHit)
+    {
+        return Fail("DbPool::Query() cache hit should not require a connection");
+    }
+    heldCacheHit = true;
+    Sql::QueryResult noConnection = pool.Query("SELECT 2 AS value;", &heldCacheHit);
+    if (noConnection.ok || noConnection.status != Sql::QueryStatus::NotConnected || heldCacheHit)
+    {
+        return Fail("uncached DbPool::Query() should report NotConnected when no connection is available");
+    }
+    pool.ReConnection(std::move(heldConnection));
+
+    if (!pool.QueryNoReturn("CREATE TABLE quick_query_t (id INTEGER PRIMARY KEY, v TEXT);") ||
+        !pool.QueryNoReturn("INSERT INTO quick_query_t (id, v) VALUES (1, 'quick');") ||
+        !pool.QueryNoReturn("UPDATE quick_query_t SET v = 'fast' WHERE id = 1;"))
+    {
+        return Fail("DbPool::QueryNoReturn() failed");
+    }
+    queryHit = true;
+    quick = pool.Query("SELECT 1 AS value;", &queryHit);
+    if (!quick.ok || queryHit)
+    {
+        return Fail("DbPool::QueryNoReturn() did not invalidate the query cache");
+    }
+    quick = pool.Query("SELECT 1 AS value;", &queryHit);
+    if (!quick.ok || !queryHit)
+    {
+        return Fail("SELECT result was not cached after QueryNoReturn()");
+    }
+
+    queryHit = true;
+    quick = pool.Query("SELECT v FROM quick_query_t WHERE id = 1;", &queryHit);
+    if (!quick.ok || quick.data.rows.size() != 1 || quick.data.rows[0].size() != 1 ||
+        !quick.data.rows[0][0].has_value() || *quick.data.rows[0][0] != "fast" || queryHit)
+    {
+        return Fail("DbPool::Query() did not read QueryNoReturn() data");
+    }
+    quick = pool.Query("SELECT v FROM quick_query_t WHERE id = 1;", &queryHit);
+    if (!quick.ok || !queryHit || !quick.data.rows[0][0].has_value() || *quick.data.rows[0][0] != "fast")
+    {
+        return Fail("second table query should hit the query cache");
+    }
+    if (!pool.QueryNoReturn("DROP TABLE quick_query_t;"))
+    {
+        return Fail("DbPool::QueryNoReturn() failed to drop the quick query table");
+    }
+    std::shared_ptr<Sql::Connection> quickLease = pool.GetConnection();
+    if (!quickLease)
+    {
+        return Fail("DbPool query APIs did not return the borrowed connection");
+    }
+    pool.ReConnection(std::move(quickLease));
 
     std::shared_ptr<Sql::Connection> conn = pool.GetConnection();
     if (conn == nullptr)
