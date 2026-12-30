@@ -22,14 +22,17 @@ namespace
         {
         }
 
-        bool ResolveSource(const std::any&, std::string& source, std::string&) override
+        bool ResolveSource(const std::any&, Sql::DbPoolBackupSource& source, std::string&) override
         {
-            source = "stub-source";
+            source = Sql::DbPoolBackupSource{};
+            source.type = Sql::DbPoolBackupSourceType::File;
+            source.identifier = "stub-source";
             return true;
         }
 
     protected:
-        bool BackupToFile(const std::string&, const std::string& destination, std::string&) override
+        bool BackupToFile(const Sql::DbPoolBackupSource&, const std::string& destination,
+                          std::string&) override
         {
             std::ofstream file(destination, std::ios::binary);
             file << "stub-output";

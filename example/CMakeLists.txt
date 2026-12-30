@@ -5,9 +5,10 @@
 #   dbpool_sqlite_smoke      SQLite 单连接真实读写（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_sqlite_backup_smoke 通用备份接口的 SQLite 实现与组件替换（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_pool_smoke        DbPool 通用连接池（DBPOOL_BUILD_TESTS + dbpool_sqlite）
-#   dbpool_cache_smoke       连接池热点表主键行缓存（DBPOOL_BUILD_TESTS + dbpool_sqlite）
+#   dbpool_cache_smoke       连接池统一缓存与热点表统计（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_backup_unavailable_smoke 未注册备份组件抛异常、自定义组件注册与清除（仅 dbpool_core）
 #   dbpool_postgresql_smoke  PostgreSQL 单连接链接与未连接状态（DBPOOL_BUILD_TESTS + dbpool_postgresql）
+#   dbpool_postgresql_backup_smoke PostgreSQL 备份组件（pg_dump 调用、命名、失败清理与保留策略）
 #   dbpool_sqlserver_smoke   SQL Server ODBC 单连接（DBPOOL_BUILD_TESTS + dbpool_sqlserver）
 # ============================================================================
 
@@ -96,6 +97,20 @@ if(DBPOOL_BUILD_TESTS)
         target_link_libraries(dbpool_postgresql_smoke PRIVATE dbpool_postgresql)
         dbpool_copy_runtime(dbpool_postgresql_smoke)
         add_test(NAME dbpool_postgresql_smoke COMMAND dbpool_postgresql_smoke)
+
+        # PostgreSQL 备份组件：使用可控的 fake pg_dump 验证调用、文件命名、失败清理与保留策略
+        add_executable(dbpool_fake_pg_dump fake_pg_dump.cpp)
+        target_compile_features(dbpool_fake_pg_dump PRIVATE cxx_std_17)
+        if(MSVC)
+            target_compile_options(dbpool_fake_pg_dump PRIVATE /utf-8)
+        endif()
+
+        add_executable(dbpool_postgresql_backup_smoke postgresql_backup_smoke.cpp)
+        target_link_libraries(dbpool_postgresql_backup_smoke PRIVATE dbpool_postgresql)
+        add_dependencies(dbpool_postgresql_backup_smoke dbpool_fake_pg_dump)
+        dbpool_copy_runtime(dbpool_postgresql_backup_smoke)
+        add_test(NAME dbpool_postgresql_backup_smoke
+                 COMMAND dbpool_postgresql_backup_smoke $<TARGET_FILE:dbpool_fake_pg_dump>)
     endif()
 
     if(TARGET dbpool_sqlserver)

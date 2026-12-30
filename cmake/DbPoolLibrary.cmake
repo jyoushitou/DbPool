@@ -277,6 +277,7 @@ if(DBPOOL_HAS_POSTGRESQL)
     file(GLOB DBPOOL_POSTGRESQL_PUBLIC_HEADERS CONFIGURE_DEPENDS "${DBPOOL_SOURCE_ROOT}/PostgreSQL/include/*.h")
     add_library(dbpool_postgresql ${_dbpool_library_type}
         "${DBPOOL_SOURCE_ROOT}/PostgreSQL/source/PostgreSQL_Connection.cpp"
+        "${DBPOOL_SOURCE_ROOT}/PostgreSQL/source/PostgreSQL_Backup.cpp"
         ${DBPOOL_POSTGRESQL_PUBLIC_HEADERS})
     dbpool_configure_target(dbpool_postgresql dbpool_postgresql postgresql)
     target_include_directories(dbpool_postgresql

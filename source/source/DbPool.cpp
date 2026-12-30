@@ -1703,7 +1703,7 @@ namespace Sql
         }
 
         // 由备份组件根据当前连接池配置解析备份源
-        std::string source;
+        DbPoolBackupSource source;
         std::string error;
         bool resolved = false;
         try
@@ -1807,7 +1807,7 @@ namespace Sql
     }
 
     /// @brief 立即备份一次，之后按配置间隔周期备份，直到收到停止请求
-    void DbPool::BackupLoop(DbPoolBackupConfig config, std::string sourcePath,
+    void DbPool::BackupLoop(DbPoolBackupConfig config, DbPoolBackupSource source,
                             std::shared_ptr<DbPoolBackupBase> component, std::string componentName)
     {
         while (true)
@@ -1825,7 +1825,7 @@ namespace Sql
             bool succeeded = false;
             try
             {
-                succeeded = component->Backup(sourcePath, config, backupFile, error);
+                succeeded = component->Backup(source, config, backupFile, error);
             }
             catch (const std::exception& ex)
             {

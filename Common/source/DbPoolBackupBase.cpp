@@ -148,7 +148,7 @@ namespace Sql
     }
 
     /// @brief 执行通用文件备份流程，并由派生类完成实际文件写入
-    bool DbPoolBackupBase::Backup(const std::string& source, const DbPoolBackupConfig& config,
+    bool DbPoolBackupBase::Backup(const DbPoolBackupSource& source, const DbPoolBackupConfig& config,
                                   std::string& output, std::string& error)
     {
         output.clear();
@@ -158,15 +158,24 @@ namespace Sql
         fs::path directory;
         try
         {
-            sourceFs = fs::u8path(source);
+            if (source.type != DbPoolBackupSourceType::File &&
+                source.type != DbPoolBackupSourceType::Database)
+            {
+                error = "备份源类型无效";
+                return false;
+            }
+            sourceFs = fs::u8path(source.identifier);
             if (sourceFs.filename().empty())
             {
-                error = "备份源不是有效的文件路径";
+                error = "备份源标识不是有效的文件名";
                 return false;
             }
             if (config.backupDirectory.empty())
             {
-                directory = sourceFs.parent_path();
+                if (source.type == DbPoolBackupSourceType::File)
+                {
+                    directory = sourceFs.parent_path();
+                }
                 if (directory.empty())
                 {
                     directory = fs::current_path();

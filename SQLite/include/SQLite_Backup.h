@@ -24,15 +24,17 @@ namespace Sql::SQLite
         /// @brief 构造 SQLite 备份组件，组件名称为 "sqlite"
         SQLiteBackupComponent();
 
-        /// @brief 从连接池保存的 SQLite 配置解析文件数据库路径
+        /// @brief 从连接池保存的 SQLite 配置解析备份源
         /// @param[in] connectionConfig 连接池保存的 Sql::SQLite::Config 副本
-        /// @param[out] source SQLite 数据库文件路径
+        /// @param[out] source 备份源结构（File 类型，identifier 为 SQLite 数据库文件路径）
         /// @param[out] error 失败原因
         /// @return true 成功；false 当前连接池不是 SQLite 文件数据库
-        bool ResolveSource(const std::any& connectionConfig, std::string& source, std::string& error) override;
+        bool ResolveSource(const std::any& connectionConfig, DbPoolBackupSource& source,
+                           std::string& error) override;
 
     protected:
         /// @brief 使用 SQLite 在线备份 API 将源数据库复制到目标文件
-        bool BackupToFile(const std::string& source, const std::string& destination, std::string& error) override;
+        bool BackupToFile(const DbPoolBackupSource& source, const std::string& destination,
+                          std::string& error) override;
     };
 } // namespace Sql::SQLite

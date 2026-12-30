@@ -30,6 +30,7 @@ namespace Sql::PostgreSQL
 
         std::string sslMode = "prefer";         ///< sslmode 参数（disable / require / verify-full 等）
         std::string applicationName = "dbpool"; ///< application_name 参数
+        std::string pgDumpPath = "pg_dump";     ///< 备份使用的 pg_dump 可执行文件或 PATH 中的命令名
     };
 
     /// @class       Connection
@@ -44,6 +45,11 @@ namespace Sql::PostgreSQL
         /// @brief      建立 PostgreSQL 连接
         /// @return     true 成功；false 失败（内部已释放 PGconn）
         bool Connect(const Config& config);
+
+        /// @brief      向 DbPool 注册 PostgreSQL 备份组件
+        /// @note       PostgreSQL 适配组件加载时自动调用，DbPool::init<Connection>() 也会确保注册；
+        ///             业务层通常无需直接调用
+        static void RegisterBackupComponent();
 
         /// @brief      检查连接是否可用（执行 SELECT 1）
         bool Ping() override;

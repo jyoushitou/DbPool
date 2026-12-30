@@ -12,6 +12,25 @@
 
 namespace Sql
 {
+    /// @brief 备份源类型
+    enum class DbPoolBackupSourceType
+    {
+        None,     ///< 尚未解析
+        File,     ///< 文件型备份源，identifier 为源文件路径
+        Database  ///< 数据库型备份源，identifier 为备份命名使用的源标识
+    };
+
+    /// @brief 备份源描述
+    /// @details File 的 identifier 为源文件路径，默认备份目录使用其父目录；
+    ///          Database 的 identifier 为文件名安全的源标识，默认备份目录为当前目录；
+    ///          connectionConfig 保存后端连接配置快照，供需要连接信息的组件使用。
+    struct DbPoolBackupSource
+    {
+        DbPoolBackupSourceType type = DbPoolBackupSourceType::None; ///< 备份源类型
+        std::string identifier; ///< 文件路径或用于备份命名与保留策略的源标识
+        std::any connectionConfig; ///< 后端配置快照；文件型组件可为空
+    };
+
     /// @brief 连接池备份配置
     /// @details enabled 默认 false，即备份默认关闭；init 成功后仅在 enabled 为 true 时自动启动。
     ///          也可显式调用 DbPool::StartBackup() 启动备份，此时忽略 enabled 字段。
@@ -35,7 +54,7 @@ namespace Sql
 
     /// @class       DbPoolBackupBase
     /// @brief       连接池备份组件基类
-    /// @details     DbPool 负责周期调度、互斥、状态和后台线程；本基类负责文件型备份的通用流程：创建输出目录、
+    /// @details     DbPool 负责周期调度、互斥、状态和后台线程；本基类负责文件输出型备份的通用流程：创建输出目录、
     ///              生成本地时间戳备份文件名、备份失败时清理半成品、按 maxBackups 清理历史备份。
     ///              派生类实现 ResolveSource() 和 BackupToFile()，并在构造时提供组件名称。
     class DbPoolBackupBase
@@ -50,30 +69,30 @@ namespace Sql
         /// @brief      返回构造时指定的组件名称
         std::string Name() const;
 
-        /// @brief      根据当前连接池保存的后端配置解析备份源，由派生类实现
+        /// @brief      根据当前连接池保存的后端配置解析备份源结构，由派生类实现
         /// @param[in]  connectionConfig 连接池保存的完整后端连接配置副本
-        /// @param[out] source 备份源文件路径，原样传给 Backup()
+        /// @param[out] source 备份源结构，原样传给 Backup()
         /// @param[out] error 失败原因
         /// @return     true 成功；false 当前连接池不支持该组件的备份
-        virtual bool ResolveSource(const std::any& connectionConfig, std::string& source,
+        virtual bool ResolveSource(const std::any& connectionConfig, DbPoolBackupSource& source,
                                    std::string& error) = 0;
 
         /// @brief      执行一次文件备份：准备目录和文件名、调用 BackupToFile()、清理失败产物并执行保留策略
-        /// @param[in]  source ResolveSource() 返回的源文件路径
+        /// @param[in]  source ResolveSource() 返回的备份源结构
         /// @param[in]  config 备份配置
         /// @param[out] output 成功时返回生成的备份文件路径
         /// @param[out] error  失败原因
         /// @return     true 成功；false 失败
-        virtual bool Backup(const std::string& source, const DbPoolBackupConfig& config, std::string& output,
+        virtual bool Backup(const DbPoolBackupSource& source, const DbPoolBackupConfig& config, std::string& output,
                             std::string& error) final;
 
     protected:
-        /// @brief      将源文件内容写入目标备份文件，由派生类实现
-        /// @param[in]  source      源文件路径
+        /// @brief      将备份源内容写入目标备份文件，由派生类实现
+        /// @param[in]  source      备份源结构
         /// @param[in]  destination 尚未创建的备份文件路径
         /// @param[out] error       失败原因
         /// @return     true 成功；false 失败
-        virtual bool BackupToFile(const std::string& source, const std::string& destination,
+        virtual bool BackupToFile(const DbPoolBackupSource& source, const std::string& destination,
                                   std::string& error) = 0;
 
     private:

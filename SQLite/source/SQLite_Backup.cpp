@@ -126,18 +126,31 @@ namespace Sql::SQLite
     {
     }
 
-    /// @brief 解析 SQLite 文件数据库路径
-    bool SQLiteBackupComponent::ResolveSource(const std::any& connectionConfig, std::string& source,
+    /// @brief 解析 SQLite 文件数据库备份源
+    bool SQLiteBackupComponent::ResolveSource(const std::any& connectionConfig, DbPoolBackupSource& source,
                                               std::string& error)
     {
-        return ResolveSourcePath(connectionConfig, source, error);
+        source = DbPoolBackupSource{};
+        std::string sourcePath;
+        if (!ResolveSourcePath(connectionConfig, sourcePath, error))
+        {
+            return false;
+        }
+        source.type = DbPoolBackupSourceType::File;
+        source.identifier = std::move(sourcePath);
+        return true;
     }
 
     /// @brief 执行 SQLite 在线备份
-    bool SQLiteBackupComponent::BackupToFile(const std::string& source, const std::string& destination,
+    bool SQLiteBackupComponent::BackupToFile(const DbPoolBackupSource& source, const std::string& destination,
                                              std::string& error)
     {
-        return CopyDatabase(source, destination, error);
+        if (source.type != DbPoolBackupSourceType::File)
+        {
+            error = "SQLite 备份源类型不正确";
+            return false;
+        }
+        return CopyDatabase(source.identifier, destination, error);
     }
 
     /// @brief 向 DbPool 注册 SQLite 备份组件
