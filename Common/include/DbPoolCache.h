@@ -11,24 +11,22 @@
 namespace Sql
 {
     /// @brief 连接池缓存配置
-    /// @details 包含两部分缓存，仅当前 DbPool 及其借出的 Connection 参与：
-    ///          1) 热点表主键行缓存：只有 SelectCachedRow/InsertCachedRow/UpdateCachedRow/DeleteCachedRow 会写入该缓存；
-    ///             按 hotWindowSeconds 的滑动时间窗统计修改频率，只缓存最近修改最频繁的前 hotTableCount 张表；
-    ///             主键行按 LRU 保留，合计最多 maxCachedRows 行；每个行项在最后一次命中后 cacheTtlSeconds 秒过期。
-    ///             借出连接和独立 Connection 执行的操作不会写入行缓存，也不计入修改频率。
-    ///          2) 查询结果缓存：DbPool::Query(sql) 先按 SQL 文本查缓存，未命中再获取连接执行；由 DbPool 借出的
-    ///             Connection 执行成功的 SELECT 也会写入该缓存。只缓存成功的 SELECT 结果，结果集按行保存，每行独立
-    ///             记录最近使用时间；同一 SQL 仅在整组行均未过期时命中，命中会刷新整组行的时间。行项在最后一次使用后
-    ///             cacheTtlSeconds 秒过期，查询条目按 maxCachedQueries 做 LRU。
+    /// @details 连接池只维护一份缓存，以 SQL 文本为键保存成功的 SELECT 结果，结果集按行缓存：
+    ///          DbPool::Query(sql) 和由 DbPool 借出的 Connection 读写同一份缓存；SelectCachedRow 根据主键条件生成
+    ///          SELECT SQL，并只在表属于当前热点表时使用这份缓存。所有条目共享同一 LRU 和容量 maxCachedRows
+    ///          （按缓存行数计，空结果条目按 1 行计）；每个行项在最后一次使用后 cacheTtlSeconds 秒过期，同一 SQL
+    ///          仅在整组行都未过期时命中，命中会刷新整组行的时间。
+    ///          修改频率统计覆盖所有由本池管理的连接成功执行且能确定目标表的数据写入：DML 辅助接口使用已知表名，
+    ///          原始 SQL 使用解析出的单表目标表；按 hotWindowSeconds 滑动时间窗选择前 hotTableCount 张热点表。
     ///          成功的非 SELECT 查询、缓存 DML、QueryNoReturn、InvalidateCachedTable、ClearCache 会清空缓存数据；
-    ///          其中借出连接和 QueryNoReturn 触发的清空保留修改频率统计。独立创建的 Connection 不读写连接池缓存。
+    ///          成功的 DML 写入还会更新修改频率（ClearCache 会清空统计）。无法确定目标表的原始 SQL 或 DDL 仍会
+    ///          清空缓存，但不计入表修改频率。独立创建的 Connection 不读写连接池缓存，也不计入统计。
     struct DbPoolCacheConfig
     {
         bool enabled = true;                ///< 是否启用主键行缓存、查询结果缓存与修改频率统计
         unsigned int hotWindowSeconds = 60; ///< 热点表统计时间窗（秒），启用时必须大于 0
         std::size_t hotTableCount = 1;      ///< 缓存最近修改最频繁的表数量，启用时必须大于 0
-        std::size_t maxCachedRows = 1024;   ///< 热点表主键行缓存合计最多缓存的行数，启用时必须大于 0
-        std::size_t maxCachedQueries = 256; ///< 查询结果缓存最多保留的 SQL 条目数，启用时必须大于 0
+        std::size_t maxCachedRows = 1024;   ///< 统一缓存最多保存的行数（空结果条目按 1 行计），启用时必须大于 0
         unsigned int cacheTtlSeconds = 24U * 60U * 60U; ///< 缓存行/查询结果行最后一次使用后的过期时间（秒），默认 24 小时
     };
 } // namespace Sql

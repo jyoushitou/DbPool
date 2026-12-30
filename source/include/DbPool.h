@@ -62,10 +62,13 @@ namespace Sql
     ///              通用备份默认关闭；备份组件由适配组件注册（SQLite 适配组件提供 SQLite 实现），
     ///              也可通过 SetBackupComponent() 替换，核心库不依赖具体备份实现。
     ///              热点表主键行缓存默认启用：按最近修改频率选择热点表，以主键为键 LRU 缓存行；
-    ///              写入采用写穿并清除对应表缓存。只有 DbPool 的缓存读写接口参与统计和行缓存；
+    ///              写入采用写穿并清除对应表缓存。行缓存只由 DbPool 的缓存读接口填充；修改频率统计覆盖
+    ///              所有由本池管理的连接成功执行且能确定目标表的写入（含缓存写接口、借出连接的 DML 辅助接口
+    ///              和可识别目标表的原始 SQL）；
     ///              DbPool::Query(sql) 默认先查按 SQL 文本的查询结果缓存，未命中再获取连接执行。
     ///              由 DbPool 借出的 Connection 执行成功的 SELECT 也会写入查询结果缓存，
-    ///              执行成功的其他语句会清空缓存；独立创建的 Connection 不参与连接池缓存。
+    ///              执行成功的其他语句会清空缓存，其中能确定目标表的写入会更新修改频率；
+    ///              独立创建的 Connection 不参与连接池缓存。
     ///              池内队列与借出记录由 mutex_ 保护；可通过 Connection::AsShared<T>() 获取子类共享指针。
     /// @warning     连接对象本身非线程安全，同一条连接同一时刻只能由一个线程使用
     /// @warning     数据库客户端驱动/运行库的生命周期必须覆盖连接池的使用期；
@@ -176,14 +179,14 @@ namespace Sql
         ///             查询结果缓存，借出连接成功的写入也会清空缓存。独立创建的 Connection 不参与缓存。
         ///             缓存未命中时通过 GetConnection() 借出连接，执行
         ///             Connection::Query(sql) 后自动归还；没有空闲连接时不会等待或重试。
-        ///             本接口不复用热点表主键行缓存，也不计入修改频率
+        ///             本接口不复用热点表主键行缓存；SELECT 不计入修改频率，成功写入且识别出目标表时会更新修改频率
         QueryResult Query(const std::string& sql, bool* cacheHit = nullptr);
 
         /// @brief      自动借出连接并执行不返回结果集的 SQL
         /// @param[in]  sql 完整 SQL
         /// @return     true 执行成功；false 无法获取连接或执行失败
-        /// @note       内部自动借出并归还连接；没有空闲连接时不会等待。成功后清空主键行缓存和查询结果缓存
-        ///             （不改变修改频率统计和数据本身）；独立连接修改数据后仍需手动失效
+        /// @note       内部自动借出并归还连接；没有空闲连接时不会等待。成功后清空主键行缓存和查询结果缓存；
+        ///             写入会在识别出目标表时计入修改频率。独立连接修改数据后仍需手动失效
         bool QueryNoReturn(const std::string& sql);
 
         /// @brief      等待获取连接
@@ -246,8 +249,8 @@ namespace Sql
         /// @return     查询结果；未命中时回源数据库，成功且只返回一行时会按热点规则写入缓存
         /// @note       缓存未启用或表不是当前热点表时，本接口只执行数据库查询。表无主键、表结构不存在、
         ///             主键字段不完整或主键值为 NULL 时返回 status=InvalidParam；连接池未初始化时返回
-        ///             status=NotConnected。只有通过本接口触发的 DML 才计入修改频率；借出的 Connection
-        ///             执行的读写不进入行缓存，成功的写入会清空缓存，独立连接修改数据后需调用
+        ///             status=NotConnected。行缓存只由本接口写入；修改频率统计覆盖所有由本池管理的连接成功执行的
+        ///             可识别表写入（含本接口、缓存写接口和借出连接），独立连接修改数据后需调用
         ///             InvalidateCachedTable()
         QueryResult SelectCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey,
                                     bool* cacheHit = nullptr);
@@ -319,8 +322,11 @@ namespace Sql
         /// @brief 将借出连接成功执行的查询结果写入查询结果缓存或清空缓存
         void RecordConnectionQuery(const std::string& sql, const QueryResult& result);
 
-        /// @brief 借出连接成功执行写入后清空缓存数据（保留修改频率统计）
-        void RecordConnectionWrite();
+        /// @brief 借出连接成功执行原始 SQL 后清空缓存，并在可识别目标表时计入修改频率
+        void RecordConnectionWrite(const std::string& sql);
+
+        /// @brief 借出连接通过已知表名的 DML 接口成功写入后更新该表缓存和修改频率
+        void RecordConnectionTableWrite(const std::string& table);
 
         /// @brief 备份线程主循环：立即备份一次，之后按间隔周期备份
         void BackupLoop(DbPoolBackupConfig config, std::string sourcePath,

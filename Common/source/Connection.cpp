@@ -1047,6 +1047,35 @@ namespace Sql
         return " limit " + std::to_string(limit) + " offset " + std::to_string(offset);
     }
 
+    std::string Connection::BuildSelectWhereSql(const std::string& columns, const std::string& tables,
+                                                const std::vector<DbCondition>& conditions, const QueryPage& page,
+                                                QueryResult& result) const
+    {
+        if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
+        {
+            result.status = QueryStatus::InvalidParam;
+            result.error = "查询参数校验失败";
+            return {};
+        }
+
+        std::string where;
+        const DbResult conditionStatus = BuildConditionsSql(conditions, where);
+        if (conditionStatus != DbResult::Success)
+        {
+            result.status =
+                conditionStatus == DbResult::InvalidParam ? QueryStatus::InvalidParam : QueryStatus::Failed;
+            result.error = "查询条件校验失败";
+            return {};
+        }
+
+        std::string pagination;
+        if (!BuildPaginationSql(page, pagination, result))
+        {
+            return {};
+        }
+        return "select " + columns + " from " + tables + " where " + where + pagination + ";";
+    }
+
     bool Connection::CheckRawQueryEnabled(QueryResult& result, const char* operation) const
     {
         if (rawQueryEnabled_)
@@ -1083,13 +1112,26 @@ namespace Sql
         return result;
     }
 
-    /// @brief 执行无结果集 SQL，成功后通知所属连接池清空缓存
+    /// @brief 执行无结果集 SQL，成功后通知所属连接池
     bool Connection::QueryNoReturn(const std::string& sql)
+    {
+        return ExecuteNoReturn(sql, std::string());
+    }
+
+    /// @brief 执行无结果集 SQL，成功后按已知表名或原始 SQL 通知所属连接池
+    bool Connection::ExecuteNoReturn(const std::string& sql, const std::string& modifiedTable)
     {
         const bool result = QueryNoReturnImpl(sql);
         if (result && ownerPool_ != nullptr)
         {
-            ownerPool_->RecordConnectionWrite();
+            if (modifiedTable.empty())
+            {
+                ownerPool_->RecordConnectionWrite(sql);
+            }
+            else
+            {
+                ownerPool_->RecordConnectionTableWrite(modifiedTable);
+            }
         }
         return result;
     }
@@ -1196,29 +1238,12 @@ namespace Sql
                                         const std::vector<DbCondition>& conditions, const QueryPage& page)
     {
         QueryResult result;
-        if (!ValidateIdentifier(tables) || !ValidateIdentifierList(columns, true))
-        {
-            result.status = QueryStatus::InvalidParam;
-            result.error = "查询参数校验失败";
-            return result;
-        }
-
-        std::string where;
-        const DbResult conditionStatus = BuildConditionsSql(conditions, where);
-        if (conditionStatus != DbResult::Success)
-        {
-            result.status =
-                conditionStatus == DbResult::InvalidParam ? QueryStatus::InvalidParam : QueryStatus::Failed;
-            result.error = "查询条件校验失败";
-            return result;
-        }
-
-        std::string pagination;
-        if (!BuildPaginationSql(page, pagination, result))
+        const std::string sql = BuildSelectWhereSql(columns, tables, conditions, page, result);
+        if (sql.empty())
         {
             return result;
         }
-        return QueryWithReport("select " + columns + " from " + tables + " where " + where + pagination + ";");
+        return QueryWithReport(sql);
     }
 
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
@@ -1339,7 +1364,8 @@ namespace Sql
             }
         }
 
-        return ToDbResult(QueryNoReturn("insert into " + table + " (" + columns + ") values (" + values + ");"));
+        return ToDbResult(
+            ExecuteNoReturn("insert into " + table + " (" + columns + ") values (" + values + ");", table));
     }
 
     DbResult Connection::Update(const std::string& table, const std::vector<DbFieldValue>& fields,
@@ -1398,7 +1424,7 @@ namespace Sql
             }
         }
 
-        return ToDbResult(QueryNoReturn("update " + table + " set " + assignments + " where " + where));
+        return ToDbResult(ExecuteNoReturn("update " + table + " set " + assignments + " where " + where, table));
     }
 
     DbResult Connection::Delete(const std::string& table)
@@ -1412,7 +1438,7 @@ namespace Sql
             return DbResult::InvalidParam;
         }
 
-        return ToDbResult(QueryNoReturn("delete from " + table));
+        return ToDbResult(ExecuteNoReturn("delete from " + table, table));
     }
 
     DbResult Connection::DeleteWhere(const std::string& table, const std::vector<DbCondition>& conditions)
@@ -1443,7 +1469,7 @@ namespace Sql
             }
         }
 
-        return ToDbResult(QueryNoReturn("delete from " + table + " where " + where));
+        return ToDbResult(ExecuteNoReturn("delete from " + table + " where " + where, table));
     }
 
     DbResult Connection::Create(const std::string& table, const std::string& definition)

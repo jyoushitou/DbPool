@@ -26,44 +26,10 @@
 
 namespace Sql
 {
-    /// @brief 热点表主键行缓存、修改频率统计与 LRU 状态
+    /// @brief 连接池统一缓存（SELECT 结果按行保存）、修改频率统计与 LRU 状态
     struct DbPool::CacheState
     {
         using Clock = std::chrono::steady_clock;
-
-        /// @brief 主键行缓存键：表名 + 按主键列顺序排列的主键值
-        struct RowKey
-        {
-            std::string table;
-            std::vector<DbValue> values;
-
-            bool operator==(const RowKey& other) const
-            {
-                return table == other.table && values == other.values;
-            }
-        };
-
-        struct RowKeyHash
-        {
-            std::size_t operator()(const RowKey& key) const noexcept
-            {
-                std::size_t hash = std::hash<std::string>{}(key.table);
-                for (const DbValue& value : key.values)
-                {
-                    const std::size_t valueHash = value.has_value() ? std::hash<std::string>{}(*value) : 0;
-                    hash ^= valueHash + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) + (hash << 6) +
-                            (hash >> 2);
-                }
-                return hash;
-            }
-        };
-
-        struct CachedRow
-        {
-            QueryResult result;
-            std::list<RowKey>::iterator lru;
-            Clock::time_point lastUsed;
-        };
 
         struct CachedQueryRow
         {
@@ -93,10 +59,9 @@ namespace Sql
 
         DbPoolCacheConfig config_;
         std::mutex mutex_;
-        std::unordered_map<RowKey, CachedRow, RowKeyHash> rows_;
-        std::list<RowKey> lru_;
         std::unordered_map<std::string, CachedQuery> queryCache_;
         std::list<std::string> queryLru_;
+        std::size_t cachedRowCount_ = 0;
         std::unordered_map<std::string, ModificationRecord> modifications_;
         std::unordered_set<std::string> hotTables_;
 
@@ -105,81 +70,12 @@ namespace Sql
         {
             std::lock_guard<std::mutex> lock(mutex_);
             config_ = config;
-            rows_.clear();
-            lru_.clear();
-            queryCache_.clear();
-            queryLru_.clear();
+            ClearCacheEntriesLocked();
             modifications_.clear();
             hotTables_.clear();
         }
 
-        /// @brief 尝试命中热点表行缓存；未启用时直接返回 false
-        bool Get(const RowKey& key, QueryResult& result)
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (!config_.enabled)
-            {
-                return false;
-            }
-            RefreshHotTablesLocked();
-            const auto it = rows_.find(key);
-            if (it == rows_.end())
-            {
-                return false;
-            }
-            const Clock::time_point now = Clock::now();
-            if (now - it->second.lastUsed >= std::chrono::seconds(config_.cacheTtlSeconds))
-            {
-                lru_.erase(it->second.lru);
-                rows_.erase(it);
-                return false;
-            }
-            it->second.lastUsed = now;
-            if (it->second.lru != lru_.begin())
-            {
-                lru_.splice(lru_.begin(), lru_, it->second.lru);
-            }
-            result = it->second.result;
-            return true;
-        }
-
-        /// @brief 写入一行缓存；只有当前热点表才保留，并按全局容量执行 LRU 淘汰
-        void Put(const RowKey& key, QueryResult result)
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (!config_.enabled || config_.maxCachedRows == 0)
-            {
-                return;
-            }
-            RefreshHotTablesLocked();
-            if (hotTables_.find(key.table) == hotTables_.end())
-            {
-                return;
-            }
-
-            const auto existing = rows_.find(key);
-            const Clock::time_point now = Clock::now();
-            if (existing != rows_.end())
-            {
-                existing->second.result = std::move(result);
-                existing->second.lastUsed = now;
-                if (existing->second.lru != lru_.begin())
-                {
-                    lru_.splice(lru_.begin(), lru_, existing->second.lru);
-                }
-                return;
-            }
-
-            while (rows_.size() >= config_.maxCachedRows && !lru_.empty())
-            {
-                rows_.erase(lru_.back());
-                lru_.pop_back();
-            }
-            lru_.push_front(key);
-            rows_.emplace(key, CachedRow{std::move(result), lru_.begin(), now});
-        }
-
-        /// @brief 尝试命中 SQL 查询结果缓存；未启用或不存在时返回 false
+        /// @brief 尝试命中统一缓存；未启用或不存在时返回 false
         bool GetQuery(const std::string& sql, QueryResult& result)
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -187,6 +83,128 @@ namespace Sql
             {
                 return false;
             }
+            return GetQueryLocked(sql, result);
+        }
+
+        /// @brief 将 SELECT 结果按行写入统一缓存
+        void PutQuery(const std::string& sql, QueryResult result)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            PutQueryLocked(sql, std::move(result));
+        }
+
+        /// @brief 仅当表为当前热点表时，尝试命中其 SELECT 语句缓存
+        bool GetHotTableQuery(const std::string& table, const std::string& sql, QueryResult& result)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled)
+            {
+                return false;
+            }
+            RefreshHotTablesLocked();
+            if (hotTables_.find(table) == hotTables_.end())
+            {
+                return false;
+            }
+            return GetQueryLocked(sql, result);
+        }
+
+        /// @brief 仅当表为当前热点表时，将其 SELECT 结果写入统一缓存
+        void PutHotTableQuery(const std::string& table, const std::string& sql, QueryResult result)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled)
+            {
+                return;
+            }
+            RefreshHotTablesLocked();
+            if (hotTables_.find(table) == hotTables_.end())
+            {
+                return;
+            }
+            PutQueryLocked(sql, std::move(result));
+        }
+
+        /// @brief 成功写入后清空统一缓存并记录一次最近修改
+        void OnTableModified(const std::string& table)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled)
+            {
+                return;
+            }
+            ClearCacheEntriesLocked();
+            if (!table.empty())
+            {
+                RecordModificationLocked(table, Clock::now());
+            }
+            RefreshHotTablesLocked();
+        }
+
+        /// @brief 清空统一缓存数据（保留修改频率统计）
+        void InvalidateTable(const std::string&)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ClearCacheEntriesLocked();
+        }
+
+        /// @brief 清空统一缓存数据但保留修改频率统计
+        void InvalidateAllData()
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ClearCacheEntriesLocked();
+            hotTables_.clear();
+        }
+
+        /// @brief 清空统一缓存与修改频率统计
+        void Clear()
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ClearCacheEntriesLocked();
+            modifications_.clear();
+            hotTables_.clear();
+        }
+
+    private:
+        static std::size_t EntryRowWeight(const CachedQuery& entry)
+        {
+            return entry.rows.empty() ? 1 : entry.rows.size();
+        }
+
+        /// @brief 在已持有 mutex_ 时记录一次表修改并合并同一秒内的次数
+        void RecordModificationLocked(const std::string& table, const Clock::time_point& now)
+        {
+            ModificationRecord& record = modifications_[table];
+            record.lastModification = now;
+            if (record.buckets.empty() || now - record.buckets.back().time >= std::chrono::seconds(1))
+            {
+                record.buckets.push_back(ModificationBucket{now, 1});
+            }
+            else
+            {
+                ++record.buckets.back().count;
+            }
+        }
+
+        bool IsQueryEntryValid(const CachedQuery& entry, const Clock::time_point& now) const
+        {
+            const auto ttl = std::chrono::seconds(config_.cacheTtlSeconds);
+            if (now - entry.lastUsed >= ttl)
+            {
+                return false;
+            }
+            for (const CachedQueryRow& row : entry.rows)
+            {
+                if (now - row.lastUsed >= ttl)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool GetQueryLocked(const std::string& sql, QueryResult& result)
+        {
             const Clock::time_point now = Clock::now();
             const auto it = queryCache_.find(sql);
             if (it == queryCache_.end())
@@ -196,8 +214,7 @@ namespace Sql
             CachedQuery& entry = it->second;
             if (!IsQueryEntryValid(entry, now))
             {
-                queryLru_.erase(entry.lru);
-                queryCache_.erase(it);
+                EraseEntryLocked(it);
                 return false;
             }
             entry.lastUsed = now;
@@ -219,16 +236,26 @@ namespace Sql
             return true;
         }
 
-        /// @brief 按行写入 SQL 查询结果缓存，按条目数执行 LRU 淘汰
-        void PutQuery(const std::string& sql, QueryResult result)
+        void PutQueryLocked(const std::string& sql, QueryResult result)
         {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (!config_.enabled || config_.maxCachedQueries == 0)
+            if (!config_.enabled || config_.maxCachedRows == 0)
             {
                 return;
             }
             const Clock::time_point now = Clock::now();
             PurgeExpiredQueriesLocked(now);
+
+            const auto existing = queryCache_.find(sql);
+            if (existing != queryCache_.end())
+            {
+                EraseEntryLocked(existing);
+            }
+
+            const std::size_t weight = result.data.rows.empty() ? 1 : result.data.rows.size();
+            if (weight > config_.maxCachedRows)
+            {
+                return;
+            }
 
             CachedQuery entry;
             entry.header = result;
@@ -240,116 +267,34 @@ namespace Sql
             }
             entry.lastUsed = now;
 
-            const auto existing = queryCache_.find(sql);
-            if (existing != queryCache_.end())
+            while (cachedRowCount_ + weight > config_.maxCachedRows && !queryLru_.empty())
             {
-                entry.lru = existing->second.lru;
-                existing->second = std::move(entry);
-                if (existing->second.lru != queryLru_.begin())
+                const auto evicted = queryCache_.find(queryLru_.back());
+                if (evicted != queryCache_.end())
                 {
-                    queryLru_.splice(queryLru_.begin(), queryLru_, existing->second.lru);
-                }
-                return;
-            }
-            while (queryCache_.size() >= config_.maxCachedQueries && !queryLru_.empty())
-            {
-                queryCache_.erase(queryLru_.back());
-                queryLru_.pop_back();
-            }
-            queryLru_.push_front(sql);
-            entry.lru = queryLru_.begin();
-            queryCache_.emplace(sql, std::move(entry));
-        }
-
-        /// @brief 成功修改表后清除该表行缓存并记录一次最近修改
-        void OnTableModified(const std::string& table)
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (!config_.enabled)
-            {
-                return;
-            }
-
-            InvalidateTableLocked(table);
-            ClearQueryCacheLocked();
-            const Clock::time_point now = Clock::now();
-            ModificationRecord& record = modifications_[table];
-            record.lastModification = now;
-            if (record.buckets.empty() || now - record.buckets.back().time >= std::chrono::seconds(1))
-            {
-                record.buckets.push_back(ModificationBucket{now, 1});
-            }
-            else
-            {
-                ++record.buckets.back().count;
-            }
-            RefreshHotTablesLocked();
-        }
-
-        /// @brief 清除指定表的行缓存
-        void InvalidateTable(const std::string& table)
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            InvalidateTableLocked(table);
-            ClearQueryCacheLocked();
-        }
-
-        /// @brief 清空全部缓存数据但保留修改频率统计
-        void InvalidateAllData()
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            rows_.clear();
-            lru_.clear();
-            queryCache_.clear();
-            queryLru_.clear();
-            hotTables_.clear();
-        }
-
-        /// @brief 清空全部缓存行与修改频率统计
-        void Clear()
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            rows_.clear();
-            lru_.clear();
-            queryCache_.clear();
-            queryLru_.clear();
-            modifications_.clear();
-            hotTables_.clear();
-        }
-
-    private:
-        bool IsQueryEntryValid(const CachedQuery& entry, const Clock::time_point& now) const
-        {
-            const auto ttl = std::chrono::seconds(config_.cacheTtlSeconds);
-            if (now - entry.lastUsed >= ttl)
-            {
-                return false;
-            }
-            for (const CachedQueryRow& row : entry.rows)
-            {
-                if (now - row.lastUsed >= ttl)
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        void PurgeExpiredRowsLocked(const Clock::time_point& now)
-        {
-            const auto ttl = std::chrono::seconds(config_.cacheTtlSeconds);
-            for (auto it = rows_.begin(); it != rows_.end();)
-            {
-                if (now - it->second.lastUsed >= ttl)
-                {
-                    lru_.erase(it->second.lru);
-                    it = rows_.erase(it);
+                    EraseEntryLocked(evicted);
                 }
                 else
                 {
-                    ++it;
+                    queryLru_.pop_back();
                 }
             }
+            if (cachedRowCount_ + weight > config_.maxCachedRows)
+            {
+                return;
+            }
+
+            queryLru_.push_front(sql);
+            entry.lru = queryLru_.begin();
+            queryCache_.emplace(sql, std::move(entry));
+            cachedRowCount_ += weight;
+        }
+
+        void EraseEntryLocked(std::unordered_map<std::string, CachedQuery>::iterator it)
+        {
+            cachedRowCount_ -= EntryRowWeight(it->second);
+            queryLru_.erase(it->second.lru);
+            queryCache_.erase(it);
         }
 
         void PurgeExpiredQueriesLocked(const Clock::time_point& now)
@@ -358,8 +303,8 @@ namespace Sql
             {
                 if (!IsQueryEntryValid(it->second, now))
                 {
-                    queryLru_.erase(it->second.lru);
-                    it = queryCache_.erase(it);
+                    const auto expired = it++;
+                    EraseEntryLocked(expired);
                 }
                 else
                 {
@@ -368,33 +313,17 @@ namespace Sql
             }
         }
 
-        void InvalidateTableLocked(const std::string& table)
-        {
-            for (auto it = rows_.begin(); it != rows_.end();)
-            {
-                if (it->first.table == table)
-                {
-                    lru_.erase(it->second.lru);
-                    it = rows_.erase(it);
-                }
-                else
-                {
-                    ++it;
-                }
-            }
-        }
-
-        void ClearQueryCacheLocked()
+        void ClearCacheEntriesLocked()
         {
             queryCache_.clear();
             queryLru_.clear();
+            cachedRowCount_ = 0;
         }
 
-        /// @brief 按滑动时间窗更新热点表集合，并移除不再属于热点表的缓存行
+        /// @brief 按滑动时间窗更新热点表集合
         void RefreshHotTablesLocked()
         {
             const Clock::time_point now = Clock::now();
-            PurgeExpiredRowsLocked(now);
             const auto window = std::chrono::seconds(config_.hotWindowSeconds);
 
             struct TableHeat
@@ -448,18 +377,6 @@ namespace Sql
             for (const TableHeat& heat : ranking)
             {
                 hotTables_.insert(heat.table);
-            }
-            for (auto it = rows_.begin(); it != rows_.end();)
-            {
-                if (hotTables_.find(it->first.table) == hotTables_.end())
-                {
-                    lru_.erase(it->second.lru);
-                    it = rows_.erase(it);
-                }
-                else
-                {
-                    ++it;
-                }
             }
         }
     };
@@ -632,6 +549,608 @@ namespace Sql
             const unsigned char following = static_cast<unsigned char>(sql[next]);
             return std::isspace(following) || following == '*' || following == '(';
         }
+
+        /// @brief SQL 空白字符
+        bool IsSqlSpace(char c)
+        {
+            return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+        }
+
+        /// @brief 跳过 SQL 空白与注释（支持嵌套块注释）
+        std::size_t SkipSqlTrivia(const std::string& sql, std::size_t pos)
+        {
+            while (pos < sql.size())
+            {
+                if (IsSqlSpace(sql[pos]))
+                {
+                    ++pos;
+                    continue;
+                }
+                if (sql[pos] == '-' && pos + 1 < sql.size() && sql[pos + 1] == '-')
+                {
+                    pos += 2;
+                    while (pos < sql.size() && sql[pos] != '\n' && sql[pos] != '\r')
+                    {
+                        ++pos;
+                    }
+                    continue;
+                }
+                if (sql[pos] == '/' && pos + 1 < sql.size() && sql[pos + 1] == '*')
+                {
+                    pos += 2;
+                    std::size_t depth = 1;
+                    while (pos < sql.size() && depth > 0)
+                    {
+                        if (sql[pos] == '/' && pos + 1 < sql.size() && sql[pos + 1] == '*')
+                        {
+                            ++depth;
+                            pos += 2;
+                        }
+                        else if (sql[pos] == '*' && pos + 1 < sql.size() && sql[pos + 1] == '/')
+                        {
+                            --depth;
+                            pos += 2;
+                        }
+                        else
+                        {
+                            ++pos;
+                        }
+                    }
+                    continue;
+                }
+                break;
+            }
+            return pos;
+        }
+
+        bool IsSqlNameStart(char c)
+        {
+            const unsigned char value = static_cast<unsigned char>(c);
+            return std::isalpha(value) != 0 || value == '_' || value == '#' || value >= 0x80;
+        }
+
+        bool IsSqlNamePart(char c)
+        {
+            const unsigned char value = static_cast<unsigned char>(c);
+            return std::isalnum(value) != 0 || value == '_' || value == '$' || value == '#' || value >= 0x80;
+        }
+
+        /// @brief 读取一个未加引号的 SQL 单词
+        bool ReadSqlWord(const std::string& sql, std::size_t& pos, std::string& word)
+        {
+            const std::size_t start = SkipSqlTrivia(sql, pos);
+            if (start >= sql.size() || !IsSqlNameStart(sql[start]))
+            {
+                return false;
+            }
+            std::size_t cursor = start + 1;
+            while (cursor < sql.size() && IsSqlNamePart(sql[cursor]))
+            {
+                ++cursor;
+            }
+            word.assign(sql, start, cursor - start);
+            pos = cursor;
+            return true;
+        }
+
+        char LowerAscii(char c)
+        {
+            return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+        }
+
+        bool SqlWordEquals(const std::string& word, const char* expected)
+        {
+            std::size_t i = 0;
+            for (; expected[i] != '\0'; ++i)
+            {
+                if (i >= word.size() || LowerAscii(word[i]) != expected[i])
+                {
+                    return false;
+                }
+            }
+            return i == word.size();
+        }
+
+        /// @brief 跳过单引号、双引号、反引号或方括号包围的内容
+        void SkipSqlQuoted(const std::string& sql, std::size_t& pos)
+        {
+            const char opener = sql[pos];
+            const char closer = opener == '[' ? ']' : opener;
+            std::size_t cursor = pos + 1;
+            while (cursor < sql.size())
+            {
+                if (sql[cursor] == closer)
+                {
+                    if (cursor + 1 < sql.size() && sql[cursor + 1] == closer)
+                    {
+                        cursor += 2;
+                        continue;
+                    }
+                    pos = cursor + 1;
+                    return;
+                }
+                ++cursor;
+            }
+            pos = sql.size();
+        }
+
+        /// @brief 跳过一对括号及其内容
+        bool SkipSqlParenthesized(const std::string& sql, std::size_t& pos)
+        {
+            std::size_t cursor = SkipSqlTrivia(sql, pos);
+            if (cursor >= sql.size() || sql[cursor] != '(')
+            {
+                return false;
+            }
+            std::size_t depth = 0;
+            while (cursor < sql.size())
+            {
+                const char c = sql[cursor];
+                if ((c == '-' && cursor + 1 < sql.size() && sql[cursor + 1] == '-') ||
+                    (c == '/' && cursor + 1 < sql.size() && sql[cursor + 1] == '*'))
+                {
+                    cursor = SkipSqlTrivia(sql, cursor);
+                    continue;
+                }
+                if (c == '\'' || c == '"' || c == '`' || c == '[')
+                {
+                    SkipSqlQuoted(sql, cursor);
+                    continue;
+                }
+                if (c == '(')
+                {
+                    ++depth;
+                    ++cursor;
+                    continue;
+                }
+                if (c == ')')
+                {
+                    --depth;
+                    ++cursor;
+                    if (depth == 0)
+                    {
+                        pos = cursor;
+                        return true;
+                    }
+                    continue;
+                }
+                ++cursor;
+            }
+            return false;
+        }
+
+        /// @brief 跳过 SQL Server 的 TOP (...) [PERCENT] 修饰
+        bool SkipSqlTopModifier(const std::string& sql, std::size_t& pos)
+        {
+            std::size_t cursor = pos;
+            std::string word;
+            if (!ReadSqlWord(sql, cursor, word) || !SqlWordEquals(word, "top"))
+            {
+                return false;
+            }
+            if (!SkipSqlParenthesized(sql, cursor))
+            {
+                return false;
+            }
+            std::size_t percentEnd = SkipSqlTrivia(sql, cursor);
+            if (ReadSqlWord(sql, percentEnd, word) && SqlWordEquals(word, "percent"))
+            {
+                cursor = percentEnd;
+            }
+            pos = cursor;
+            return true;
+        }
+
+        /// @brief 读取一个可能带引号、schema 前缀的表名
+        bool ReadSqlTablePart(const std::string& sql, std::size_t& pos, std::string& part)
+        {
+            const std::size_t start = SkipSqlTrivia(sql, pos);
+            if (start >= sql.size())
+            {
+                return false;
+            }
+            const char opener = sql[start];
+            if (opener == '"' || opener == '`' || opener == '[')
+            {
+                const char closer = opener == '[' ? ']' : opener;
+                std::size_t cursor = start + 1;
+                part.clear();
+                while (cursor < sql.size())
+                {
+                    if (sql[cursor] == closer)
+                    {
+                        if (cursor + 1 < sql.size() && sql[cursor + 1] == closer)
+                        {
+                            part.push_back(closer);
+                            cursor += 2;
+                            continue;
+                        }
+                        pos = cursor + 1;
+                        return true;
+                    }
+                    part.push_back(sql[cursor]);
+                    ++cursor;
+                }
+                return false;
+            }
+            if (!IsSqlNameStart(opener))
+            {
+                return false;
+            }
+            std::size_t cursor = start + 1;
+            while (cursor < sql.size() && IsSqlNamePart(sql[cursor]))
+            {
+                ++cursor;
+            }
+            part.assign(sql, start, cursor - start);
+            pos = cursor;
+            return true;
+        }
+
+        bool ReadSqlTableName(const std::string& sql, std::size_t& pos, std::string& table)
+        {
+            std::size_t cursor = pos;
+            std::string part;
+            if (!ReadSqlTablePart(sql, cursor, part))
+            {
+                return false;
+            }
+            std::string name = part;
+            while (true)
+            {
+                const std::size_t dot = SkipSqlTrivia(sql, cursor);
+                if (dot >= sql.size() || sql[dot] != '.')
+                {
+                    break;
+                }
+                std::size_t next = dot + 1;
+                if (!ReadSqlTablePart(sql, next, part))
+                {
+                    return false;
+                }
+                name += '.';
+                name += part;
+                cursor = next;
+            }
+            table = std::move(name);
+            pos = cursor;
+            return true;
+        }
+
+        /// @brief 在指定位置查找括号外出现的关键字
+        bool FindTopLevelWord(const std::string& sql, std::size_t start, const char* keyword,
+                              std::size_t& wordStart, std::size_t& afterWord)
+        {
+            std::size_t pos = start;
+            std::size_t parenDepth = 0;
+            while (pos < sql.size())
+            {
+                const char c = sql[pos];
+                if ((c == '-' && pos + 1 < sql.size() && sql[pos + 1] == '-') ||
+                    (c == '/' && pos + 1 < sql.size() && sql[pos + 1] == '*'))
+                {
+                    pos = SkipSqlTrivia(sql, pos);
+                    continue;
+                }
+                if (c == '\'' || c == '"' || c == '`' || c == '[')
+                {
+                    SkipSqlQuoted(sql, pos);
+                    continue;
+                }
+                if (c == '(')
+                {
+                    ++parenDepth;
+                    ++pos;
+                    continue;
+                }
+                if (c == ')')
+                {
+                    if (parenDepth > 0)
+                    {
+                        --parenDepth;
+                    }
+                    ++pos;
+                    continue;
+                }
+                if (parenDepth == 0 && IsSqlNameStart(c))
+                {
+                    std::size_t cursor = pos;
+                    std::string word;
+                    if (ReadSqlWord(sql, cursor, word))
+                    {
+                        if (SqlWordEquals(word, keyword))
+                        {
+                            wordStart = pos;
+                            afterWord = cursor;
+                            return true;
+                        }
+                        pos = cursor;
+                        continue;
+                    }
+                }
+                ++pos;
+            }
+            return false;
+        }
+
+        bool HasTopLevelWord(const std::string& sql, std::size_t start, const char* keyword)
+        {
+            std::size_t wordStart = 0;
+            std::size_t afterWord = 0;
+            return FindTopLevelWord(sql, start, keyword, wordStart, afterWord);
+        }
+
+        /// @brief 判断是否存在分号后的后续 SQL
+        bool HasMultipleStatements(const std::string& sql)
+        {
+            std::size_t pos = 0;
+            std::size_t parenDepth = 0;
+            while (pos < sql.size())
+            {
+                const char c = sql[pos];
+                if ((c == '-' && pos + 1 < sql.size() && sql[pos + 1] == '-') ||
+                    (c == '/' && pos + 1 < sql.size() && sql[pos + 1] == '*'))
+                {
+                    pos = SkipSqlTrivia(sql, pos);
+                    continue;
+                }
+                if (c == '\'' || c == '"' || c == '`' || c == '[')
+                {
+                    SkipSqlQuoted(sql, pos);
+                    continue;
+                }
+                if (c == '(')
+                {
+                    ++parenDepth;
+                    ++pos;
+                    continue;
+                }
+                if (c == ')')
+                {
+                    if (parenDepth > 0)
+                    {
+                        --parenDepth;
+                    }
+                    ++pos;
+                    continue;
+                }
+                if (c == ';' && parenDepth == 0)
+                {
+                    return SkipSqlTrivia(sql, pos + 1) < sql.size();
+                }
+                ++pos;
+            }
+            return false;
+        }
+
+        /// @brief 解析常见单表写入语句的目标表；复杂或无法识别的语句返回 false
+        bool ExtractModifiedTable(const std::string& sql, std::string& table)
+        {
+            table.clear();
+            if (HasMultipleStatements(sql))
+            {
+                return false;
+            }
+
+            std::size_t pos = 0;
+            std::string keyword;
+            if (!ReadSqlWord(sql, pos, keyword))
+            {
+                return false;
+            }
+            if (SqlWordEquals(keyword, "with"))
+            {
+                static const char* const candidates[] = {"insert", "replace", "update", "delete",
+                                                         "merge",  "truncate", "select"};
+                std::size_t bestStart = sql.size();
+                std::size_t bestAfter = 0;
+                std::string bestKeyword;
+                for (const char* candidate : candidates)
+                {
+                    std::size_t wordStart = 0;
+                    std::size_t afterWord = 0;
+                    if (FindTopLevelWord(sql, pos, candidate, wordStart, afterWord) && wordStart < bestStart)
+                    {
+                        bestStart = wordStart;
+                        bestAfter = afterWord;
+                        bestKeyword = candidate;
+                    }
+                }
+                if (bestKeyword.empty() || bestKeyword == "select")
+                {
+                    return false;
+                }
+                keyword = std::move(bestKeyword);
+                pos = bestAfter;
+            }
+
+            if (SqlWordEquals(keyword, "insert") || SqlWordEquals(keyword, "replace"))
+            {
+                std::size_t cursor = pos;
+                while (true)
+                {
+                    const std::size_t tokenStart = SkipSqlTrivia(sql, cursor);
+                    std::size_t next = tokenStart;
+                    std::string word;
+                    if (!ReadSqlWord(sql, next, word))
+                    {
+                        cursor = tokenStart;
+                        break;
+                    }
+                    if (SqlWordEquals(word, "or"))
+                    {
+                        cursor = next;
+                        if (!ReadSqlWord(sql, cursor, word))
+                        {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (SqlWordEquals(word, "top"))
+                    {
+                        std::size_t topCursor = tokenStart;
+                        if (!SkipSqlTopModifier(sql, topCursor))
+                        {
+                            return false;
+                        }
+                        cursor = topCursor;
+                        continue;
+                    }
+                    if (SqlWordEquals(word, "low_priority") || SqlWordEquals(word, "delayed") ||
+                        SqlWordEquals(word, "high_priority") || SqlWordEquals(word, "ignore") ||
+                        SqlWordEquals(word, "overwrite"))
+                    {
+                        cursor = next;
+                        continue;
+                    }
+                    if (SqlWordEquals(word, "into") || SqlWordEquals(word, "table"))
+                    {
+                        cursor = next;
+                        break;
+                    }
+                    cursor = tokenStart;
+                    break;
+                }
+                return ReadSqlTableName(sql, cursor, table);
+            }
+
+            if (SqlWordEquals(keyword, "update"))
+            {
+                std::size_t cursor = pos;
+                while (true)
+                {
+                    const std::size_t tokenStart = SkipSqlTrivia(sql, cursor);
+                    std::size_t next = tokenStart;
+                    std::string word;
+                    if (!ReadSqlWord(sql, next, word))
+                    {
+                        cursor = tokenStart;
+                        break;
+                    }
+                    if (SqlWordEquals(word, "or"))
+                    {
+                        cursor = next;
+                        if (!ReadSqlWord(sql, cursor, word))
+                        {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (SqlWordEquals(word, "top"))
+                    {
+                        std::size_t topCursor = tokenStart;
+                        if (!SkipSqlTopModifier(sql, topCursor))
+                        {
+                            return false;
+                        }
+                        cursor = topCursor;
+                        continue;
+                    }
+                    if (SqlWordEquals(word, "low_priority") || SqlWordEquals(word, "ignore") ||
+                        SqlWordEquals(word, "only"))
+                    {
+                        cursor = next;
+                        continue;
+                    }
+                    cursor = tokenStart;
+                    break;
+                }
+                if (!ReadSqlTableName(sql, cursor, table))
+                {
+                    return false;
+                }
+                if (HasTopLevelWord(sql, cursor, "join") || HasTopLevelWord(sql, cursor, "from"))
+                {
+                    table.clear();
+                    return false;
+                }
+                return true;
+            }
+
+            if (SqlWordEquals(keyword, "delete"))
+            {
+                std::size_t cursor = pos;
+                while (true)
+                {
+                    const std::size_t tokenStart = SkipSqlTrivia(sql, cursor);
+                    std::size_t next = tokenStart;
+                    std::string word;
+                    if (!ReadSqlWord(sql, next, word))
+                    {
+                        cursor = tokenStart;
+                        break;
+                    }
+                    if (SqlWordEquals(word, "top"))
+                    {
+                        std::size_t topCursor = tokenStart;
+                        if (!SkipSqlTopModifier(sql, topCursor))
+                        {
+                            return false;
+                        }
+                        cursor = topCursor;
+                        continue;
+                    }
+                    if (SqlWordEquals(word, "low_priority") || SqlWordEquals(word, "quick") ||
+                        SqlWordEquals(word, "ignore") || SqlWordEquals(word, "only") ||
+                        SqlWordEquals(word, "from"))
+                    {
+                        cursor = next;
+                        continue;
+                    }
+                    cursor = tokenStart;
+                    break;
+                }
+                if (!ReadSqlTableName(sql, cursor, table))
+                {
+                    return false;
+                }
+                if (HasTopLevelWord(sql, cursor, "join") || HasTopLevelWord(sql, cursor, "using") ||
+                    HasTopLevelWord(sql, cursor, "from"))
+                {
+                    table.clear();
+                    return false;
+                }
+                return true;
+            }
+
+            if (SqlWordEquals(keyword, "truncate"))
+            {
+                std::size_t cursor = pos;
+                while (true)
+                {
+                    const std::size_t tokenStart = SkipSqlTrivia(sql, cursor);
+                    std::size_t next = tokenStart;
+                    std::string word;
+                    if (!ReadSqlWord(sql, next, word))
+                    {
+                        cursor = tokenStart;
+                        break;
+                    }
+                    if (SqlWordEquals(word, "table") || SqlWordEquals(word, "only"))
+                    {
+                        cursor = next;
+                        continue;
+                    }
+                    cursor = tokenStart;
+                    break;
+                }
+                return ReadSqlTableName(sql, cursor, table);
+            }
+
+            if (SqlWordEquals(keyword, "merge"))
+            {
+                std::size_t cursor = pos;
+                std::size_t afterInto = cursor;
+                std::string word;
+                if (ReadSqlWord(sql, afterInto, word) && SqlWordEquals(word, "into"))
+                {
+                    cursor = afterInto;
+                }
+                return ReadSqlTableName(sql, cursor, table);
+            }
+
+            return false;
+        }
     } // namespace
 
     /// @brief 构造连接池单例及其内部缓存状态
@@ -701,11 +1220,10 @@ namespace Sql
         }
         if (poolConfig.cache.enabled &&
             (poolConfig.cache.hotWindowSeconds == 0 || poolConfig.cache.hotTableCount == 0 ||
-             poolConfig.cache.maxCachedRows == 0 || poolConfig.cache.maxCachedQueries == 0 ||
-             poolConfig.cache.cacheTtlSeconds == 0))
+             poolConfig.cache.maxCachedRows == 0 || poolConfig.cache.cacheTtlSeconds == 0))
         {
             Utils::Out::Release::outErr(
-                "连接池配置非法：缓存时间窗、热点表数量、缓存行数、查询缓存条目数和缓存过期时间必须大于 0");
+                "连接池配置非法：缓存时间窗、热点表数量、缓存行数和缓存过期时间必须大于 0");
             return DbPoolResult::InvalidParam;
         }
 
@@ -955,14 +1473,28 @@ namespace Sql
         }
         else
         {
+            RecordConnectionWrite(sql);
+        }
+    }
+
+    /// @brief 借出连接成功执行原始 SQL 后清空缓存，并在可识别目标表时计入修改频率
+    void DbPool::RecordConnectionWrite(const std::string& sql)
+    {
+        std::string table;
+        if (ExtractModifiedTable(sql, table))
+        {
+            cacheState_->OnTableModified(table);
+        }
+        else
+        {
             cacheState_->InvalidateAllData();
         }
     }
 
-    /// @brief 借出连接成功执行写入后清空缓存数据（保留修改频率统计）
-    void DbPool::RecordConnectionWrite()
+    /// @brief 借出连接通过已知表名的 DML 接口成功写入后清空缓存并更新修改频率
+    void DbPool::RecordConnectionTableWrite(const std::string& table)
     {
-        cacheState_->InvalidateAllData();
+        cacheState_->OnTableModified(table);
     }
 
     /// @brief 先查 SQL 查询结果缓存，未命中再自动借出连接执行查询
@@ -1335,7 +1867,7 @@ namespace Sql
         backupRunning_ = false;
     }
 
-    /// @brief 按主键读取一行；命中当前热点表行缓存时直接返回
+    /// @brief 按主键读取一行；热点表命中统一缓存时直接返回
     QueryResult DbPool::SelectCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey,
                                         bool* cacheHit)
     {
@@ -1366,9 +1898,16 @@ namespace Sql
             return MakeQueryError(QueryStatus::InvalidParam, error);
         }
 
-        CacheState::RowKey key{table, keyValues};
+        QueryResult result;
+        const std::string sql = lease->BuildSelectWhereSql("*", table, conditions, QueryPage{}, result);
+        if (sql.empty())
+        {
+            Utils::Out::Release::outErr("SelectCachedRow 失败：" + result.error);
+            return result;
+        }
+
         QueryResult cachedResult;
-        if (cacheState_->Get(key, cachedResult))
+        if (cacheState_->GetHotTableQuery(table, sql, cachedResult))
         {
             if (cacheHit != nullptr)
             {
@@ -1377,10 +1916,10 @@ namespace Sql
             return cachedResult;
         }
 
-        QueryResult result = lease->SelectWhere("*", table, conditions);
-        if (result.ok && result.data.rows.size() == 1)
+        result = lease->QueryImpl(sql);
+        if (result.ok)
         {
-            cacheState_->Put(key, result);
+            cacheState_->PutHotTableQuery(table, sql, result);
         }
         return result;
     }
@@ -1404,10 +1943,6 @@ namespace Sql
         }
 
         const DbResult result = lease->Insert(table, fields);
-        if (result == DbResult::Success)
-        {
-            cacheState_->OnTableModified(table);
-        }
         return result;
     }
 
@@ -1438,10 +1973,6 @@ namespace Sql
         }
 
         const DbResult result = lease->Update(table, fields, conditions);
-        if (result == DbResult::Success)
-        {
-            cacheState_->OnTableModified(table);
-        }
         return result;
     }
 
@@ -1471,10 +2002,6 @@ namespace Sql
         }
 
         const DbResult result = lease->DeleteWhere(table, conditions);
-        if (result == DbResult::Success)
-        {
-            cacheState_->OnTableModified(table);
-        }
         return result;
     }
 
