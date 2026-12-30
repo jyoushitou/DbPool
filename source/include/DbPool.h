@@ -59,7 +59,8 @@ namespace Sql
     ///              池内直接保存 DbPoolConfig，并以类型擦除方式保存完整的后端连接配置副本。
     ///              空闲连接由池以 shared_ptr 强持有；借出期间池只保存 weak_ptr，连接由调用方通过 shared_ptr 持有。
     ///              后台监控线程按 idleTimeoutSeconds 回收临时空闲连接，并清理已失效的借出记录。
-    ///              通用备份默认关闭；备份组件由适配组件注册（SQLite 使用在线备份 API，PostgreSQL 使用 pg_dump），
+    ///              通用备份默认关闭；备份组件由适配组件注册（SQLite 使用在线备份 API，MySQL 使用 mysqldump，
+    ///              PostgreSQL 使用 pg_dump），
     ///              也可通过 SetBackupComponent() 替换，核心库不依赖具体备份实现。
     ///              统一缓存默认启用：以 SQL 文本为键保存成功的 SELECT 结果，结果集按行保存并共享容量、LRU 与 TTL；
     ///              SelectCachedRow 会生成主键条件 SELECT，仅在表为当前热点表时使用该缓存；DbPool::Query 和

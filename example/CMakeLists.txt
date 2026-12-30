@@ -2,6 +2,7 @@
 # example/CMakeLists.txt —— 演示程序 + 冒烟测试（统一放在 example/ 目录）
 #   dbpool_demo              独立演示程序（DBPOOL_BUILD_EXAMPLE + dbpool_mysql）
 #   dbpool_smoke             MySQL 适配组件 + 通用连接池（DBPOOL_BUILD_TESTS + dbpool_mysql）
+#   dbpool_mysql_backup_smoke MySQL 备份组件（mysqldump 调用、失败清理与保留策略）
 #   dbpool_sqlite_smoke      SQLite 单连接真实读写（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_sqlite_backup_smoke 通用备份接口的 SQLite 实现与组件替换（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_pool_smoke        DbPool 通用连接池（DBPOOL_BUILD_TESTS + dbpool_sqlite）
@@ -63,6 +64,20 @@ if(DBPOOL_BUILD_TESTS)
         target_link_libraries(dbpool_smoke PRIVATE dbpool_mysql)
         dbpool_copy_runtime(dbpool_smoke)
         add_test(NAME dbpool_smoke COMMAND dbpool_smoke)
+
+        # MySQL 备份组件：使用可控的 fake mysqldump 验证调用、文件命名、失败清理与保留策略
+        add_executable(dbpool_fake_mysqldump fake_mysqldump.cpp)
+        target_compile_features(dbpool_fake_mysqldump PRIVATE cxx_std_17)
+        if(MSVC)
+            target_compile_options(dbpool_fake_mysqldump PRIVATE /utf-8)
+        endif()
+
+        add_executable(dbpool_mysql_backup_smoke mysql_backup_smoke.cpp)
+        target_link_libraries(dbpool_mysql_backup_smoke PRIVATE dbpool_mysql)
+        add_dependencies(dbpool_mysql_backup_smoke dbpool_fake_mysqldump)
+        dbpool_copy_runtime(dbpool_mysql_backup_smoke)
+        add_test(NAME dbpool_mysql_backup_smoke
+                 COMMAND dbpool_mysql_backup_smoke $<TARGET_FILE:dbpool_fake_mysqldump>)
     endif()
 
     if(TARGET dbpool_sqlite)

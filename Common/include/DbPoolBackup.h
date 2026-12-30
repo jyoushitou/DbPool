@@ -87,6 +87,11 @@ namespace Sql
                             std::string& error) final;
 
     protected:
+        /// @brief      将数据库名等源名称转换为适合备份文件名的标识
+        /// @details    将控制字符及 Windows 文件名非法字符替换为 `_`，末尾空格和点也替换为 `_`；
+        ///             为空或为 `.` / `..` 时返回 `database`
+        static std::string SanitizeSourceName(const std::string& name);
+
         /// @brief      将备份源内容写入目标备份文件，由派生类实现
         /// @param[in]  source      备份源结构
         /// @param[in]  destination 尚未创建的备份文件路径

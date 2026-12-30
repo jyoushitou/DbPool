@@ -69,9 +69,9 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   缓存写接口和连接池管理的连接成功写入都会清空统一缓存，能确定目标表的写入还会更新修改频率
 - 🧠 **统一 SELECT 缓存（默认启用，按行保存）** — `DbPool::Query`、借出的 `Connection` 与热点表的 `SelectCachedRow`
   共用一份以 SQL 文本为键的缓存；所有条目共享容量、LRU 和默认 24 小时滑动 TTL
-- 💾 **通用备份接口（默认关闭，SQLite / PostgreSQL 组件实现）** — `DbPool` 提供与数据库无关的备份配置、启停、
-  状态与定时调度，备份组件可通过继承 `DbPoolBackupBase` 替换；SQLite 使用在线备份 API，PostgreSQL 使用
-  `pg_dump` 生成 SQL 备份；未注册备份组件时启动备份会抛出 `std::runtime_error`
+- 💾 **通用备份接口（默认关闭，SQLite / MySQL / PostgreSQL 组件实现）** — `DbPool` 提供与数据库无关的备份配置、
+  启停、状态与定时调度，备份组件可通过继承 `DbPoolBackupBase` 替换；SQLite 使用在线备份 API，MySQL 使用
+  `mysqldump`、PostgreSQL 使用 `pg_dump` 生成 SQL 备份；未注册备份组件时启动备份会抛出 `std::runtime_error`
 - 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
 - 🔌 **通用单连接接口** — `Connection` 统一 `Ping / QueryNoReturn / Query`，`Query` 返回通用 `QueryResult`
@@ -88,15 +88,15 @@ DbPool/
 │   ├── include/
 │   │   ├── Common.h                  # 公共基础类型：状态、字段类型、值、条件、分页
 │   │   ├── Connection.h              # 通用连接基类
-│   │   ├── DbPoolBackup.h            # 通用备份配置、状态、组件接口与文件型备份基类
+│   │   ├── DbPoolBackup.h            # 通用备份配置、状态、源结构与组件基类
 │   │   ├── DbPoolCache.h             # 统一缓存与热点表统计配置
 │   │   ├── DbPoolConfig.h            # 连接配置、连接池配置与返回结果
 │   │   ├── QueryResult.h             # 查询行、查询数据与通用查询结果
 │   │   └── QueryTable.h              # 表结构、列约束、列默认值与表结构映射
-│   └── source/                       # Connection.cpp / DbPoolBackupBase.cpp
-├── MySQL/                             # ★ MySQL 单连接（适配组件）
-│   ├── include/                       # MySQL_Connection.h
-│   └── source/                        # MySQL_Connection.cpp
+│   └── source/                       # Connection.cpp / DbPoolBackupBase.cpp / DbPoolProcess.cpp
+├── MySQL/                             # ★ MySQL 单连接与备份组件实现
+│   ├── include/                       # MySQL_Connection.h / MySQL_Backup.h
+│   └── source/                        # MySQL_Connection.cpp / MySQL_Backup.cpp
 ├── SQLite/                            # ★ SQLite 单连接与备份组件实现
 │   ├── include/                       # SQLite_Connection.h / SQLite_Backup.h
 │   └── source/                        # SQLite_Connection.cpp / SQLite_Backup.cpp
@@ -106,11 +106,11 @@ DbPool/
 ├── SQLServer/                         # ★ SQL Server 单连接（ODBC C API）
 │   ├── include/                       # SQLServer_Connection.h
 │   └── source/                        # SQLServer_Connection.cpp
-├── example/                           # 演示程序与测试（dbpool_demo / dbpool_smoke / sqlite_smoke / sqlite_backup_smoke / backup_unavailable_smoke / cache_smoke / postgresql_smoke / postgresql_backup_smoke / sqlserver_smoke / dbpool_pool_smoke）
+├── example/                           # 演示程序与测试（dbpool_demo / dbpool_smoke / mysql_backup_smoke / sqlite_smoke / sqlite_backup_smoke / backup_unavailable_smoke / cache_smoke / postgresql_smoke / postgresql_backup_smoke / sqlserver_smoke / dbpool_pool_smoke）
 ├── cmake/                             # DbPoolLibrary.cmake / 查找模块 / 1+n 组件配置模板
 ├── ports/jyoushitou-dbpool/           # vcpkg 覆盖端口（features: mysql/sqlite/postgresql/sqlserver）
 ├── source/                            # ★ 通用连接池核心
-│   ├── include/DbPool.h               # 通用连接池声明
+│   ├── include/                       # DbPool.h / DbPoolProcess.h（内部子进程工具）
 │   └── source/DbPool.cpp              # 通用连接池与备份调度实现
 └── README.md
 ```
@@ -130,6 +130,7 @@ DbPool/
 **数据库适配组件（按需选择，至少安装一个才能连接数据库）**
 
 - MySQL 适配：MySQL 8.0 客户端（含 `include/mysql.h` 与 `lib/libmysql.lib`），或 vcpkg 的 `libmysql` 端口
+- MySQL 备份：`mysqldump`（MySQL 客户端工具），需在 `PATH` 中或通过 `MySQL::Config::mysqldumpPath` 指定
 - SQLite 适配：vcpkg 组件 `sqlite3`（导入目标 `unofficial::sqlite3::sqlite3`）
 - PostgreSQL 适配：`libpq`（如 `vcpkg install libpq:x64-windows`）
 - PostgreSQL 备份：`pg_dump`（PostgreSQL 客户端工具），需在 `PATH` 中或通过 `PostgreSQL::Config::pgDumpPath` 指定
@@ -171,9 +172,9 @@ cmake -B build -G "Visual Studio 18 2026" -A x64 -DDBPOOL_BUILD_SQLITE=OFF -DDBP
   `dbpool_sqlite` / `dbpool_postgresql` / `dbpool_sqlserver`（各自独立 DLL / 静态库）
 - `build/example/Release/dbpool_demo.exe` —— **独立可运行的演示程序**（仅当 MySQL 适配组件已构建）
 - `DBPOOL_BUILD_TESTS=ON` 时，`dbpool_backup_unavailable_smoke`（仅链接核心）、`dbpool_smoke` /
-  `dbpool_sqlite_smoke` / `dbpool_sqlite_backup_smoke` / `dbpool_cache_smoke` / `dbpool_pool_smoke` /
-  `dbpool_postgresql_smoke` / `dbpool_postgresql_backup_smoke` / `dbpool_sqlserver_smoke`（对应的适配组件已构建时）
-  也统一放在 `build/example/Release/`，可运行
+  `dbpool_mysql_backup_smoke` / `dbpool_sqlite_smoke` / `dbpool_sqlite_backup_smoke` / `dbpool_cache_smoke` /
+  `dbpool_pool_smoke` / `dbpool_postgresql_smoke` / `dbpool_postgresql_backup_smoke` / `dbpool_sqlserver_smoke`
+  （对应的适配组件已构建时）也统一放在 `build/example/Release/`，可运行
   `ctest --test-dir build -C Release`
 
 ### 运行
@@ -206,7 +207,7 @@ cmake --install build --config Release --prefix D:/sdk/dbpool
 | 组件名 | CMake 目标 | 内容 | 额外依赖 |
 | ------ | ---------- | ---- | -------- |
 | `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `ConnectionConfig` / `QueryResult` / `QueryTable` / `DbPoolConfig` / `DbPoolResult` / `DbPoolBackupConfig` / `DbPoolBackupStatus` / `DbPoolBackupSource` / `DbPoolBackupSourceType` / `DbPoolBackupBase` / `DbPoolCacheConfig` | 仅 Utils、Threads |
-| `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 | MySQL 客户端 |
+| `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接与备份组件实现 | MySQL 客户端（备份运行时另需 mysqldump） |
 | `dbpool-sqlite` | `dbpool::sqlite` | SQLite 单连接与备份组件实现 | sqlite3 |
 | `dbpool-postgresql` | `dbpool::postgresql` | PostgreSQL 单连接与备份组件实现 | libpq（备份运行时另需 pg_dump） |
 | `dbpool-sqlserver` | `dbpool::sqlserver` | SQL Server ODBC 单连接 | ODBC |
@@ -671,12 +672,12 @@ if (!pool.QueryNoReturn("UPDATE users SET name = 'new' WHERE id = 1;"))
   `ClearCache()` 都会清空统一缓存。独立创建的 `Connection` 不参与连接池缓存，外部直接改库后仍需调用
   `InvalidateCachedTable()` 或 `ClearCache()`。
 
-### 通用备份接口（默认关闭，SQLite / PostgreSQL 组件实现）
+### 通用备份接口（默认关闭，SQLite / MySQL / PostgreSQL 组件实现）
 
 DbPool 提供与数据库无关的备份配置、状态、定时调度和启停管理，实际备份由继承 `Sql::DbPoolBackupBase` 的备份组件实现。
 Common 中的基类统一实现目录创建、时间戳命名、失败清理和保留策略；SQLite 适配组件中的 `SQLiteBackupComponent`
-通过 SQLite 原生在线备份 API 复制文件数据库，PostgreSQL 适配组件中的 `PostgreSQLBackupComponent` 调用
-`pg_dump` 导出 SQL 备份；
+通过 SQLite 原生在线备份 API 复制文件数据库，MySQL 适配组件中的 `MySQLBackupComponent` 调用 `mysqldump`、
+PostgreSQL 适配组件中的 `PostgreSQLBackupComponent` 调用 `pg_dump` 导出 SQL 备份；
 其他适配组件或业务层可以通过继承基类并通过 `SetBackupComponent()` 替换当前备份组件。
 
 备份默认关闭：`DbPoolConfig::backup.enabled` 默认为 `false`，`init` 成功后不会自动启动；
@@ -736,7 +737,7 @@ pool.shutdown();   // shutdown() 也会自动停止备份任务
 - 适配组件可提供 `static void RegisterBackupComponent()` 钩子，`init<TConnection>()` 会在初始化前调用它注册备份组件；
   也可以直接调用 `DbPool::SetBackupComponent()` 注入实现。
 - `SQLiteBackupComponent` 的 `BackupToFile()` 使用 `sqlite3_backup_*` 完成实际复制；
-  `PostgreSQLBackupComponent` 的 `BackupToFile()` 调用 `pg_dump` 生成 plain SQL 备份文件。
+  `MySQLBackupComponent` 调用 `mysqldump`，`PostgreSQLBackupComponent` 调用 `pg_dump` 生成 SQL 备份文件。
 
 替换组件示例（在 `init` 之后设置，避免被适配组件的自动注册覆盖；如果 `init` 时启用了自动备份，
 需要先停止旧组件启动的任务）：
@@ -765,6 +766,49 @@ SQLite 备份组件的实现行为：
 - `backupDirectory` 为空时使用源数据库所在目录；指定目录不存在时会自动创建。
 - 每次备份生成独立文件，命名为 `<源数据库文件名>.backup-<本地时间 YYYYMMDD-HHMMSS-mmm>.bak`，例如
   `app.db.backup-20261230-080000-123.bak`。`maxBackups` 只统计并清理由 SQLite 组件生成的、同一源数据库的历史备份。
+
+MySQL 备份组件的实现行为：
+
+- `MySQL/include/MySQL_Backup.h` 声明 `Sql::MySQL::MySQLBackupComponent`，它继承 `DbPoolBackupBase`
+  （`Name()` 为 `mysql`）；MySQL 适配组件加载时自动注册该组件，`init<Sql::MySQL::Connection>()` 也会确保注册。
+- 备份源类型为 `DbPoolBackupSourceType::Database`：`ResolveSource()` 校验配置并生成携带 MySQL 配置快照的备份源，
+  `identifier` 为清理后的数据库名；数据库名为空或当前连接池不是 MySQL 时，`StartBackup()` 返回 `InvalidParam`。
+- `BackupToFile()` 调用 `mysqldump --single-transaction --routines --events --triggers --no-tablespaces --hex-blob`，
+  通过 `--host` / `--port` / `--user` 传入连接参数，使用位置参数指定数据库，并通过 `--result-file` 写入目标文件；
+  密码通过子进程环境变量 `MYSQL_PWD` 传递，不会出现在命令行参数中。
+- `--single-transaction` 为 InnoDB 等事务表提供一致性快照；MyISAM 等非事务表不保证一致性。`--routines` / `--events`
+  需要对应权限，权限不足时备份会失败并记录原因。
+- `mysqldump` 需要位于 `PATH` 中，或通过 `MySQL::Config::mysqldumpPath` 指定可执行文件。备份文件是 SQL
+  （可用 `mysql` 客户端恢复）；`backupDirectory` 为空时使用当前目录。
+- 备份文件命名为 `<数据库名>.backup-<本地时间 YYYYMMDD-HHMMSS-mmm>.bak`，数据库名中不适合作为文件名的字符会替换为
+  `_`。`maxBackups` 只统计并清理同一源标识的历史备份。
+- `mysqldump` 启动或执行失败时，失败原因写入 `DbPoolBackupStatus::lastError`，后台任务不会退出，会按周期继续重试。
+- 冒烟测试 `dbpool_mysql_backup_smoke` 默认使用可控的 fake `mysqldump`；设置 `DBPOOL_MYSQL_BACKUP_REAL_TEST=1`
+  并提供 `DBPOOL_MYSQL_HOST` / `DBPOOL_MYSQL_PORT` / `DBPOOL_MYSQL_USER` / `DBPOOL_MYSQL_PASSWORD` /
+  `DBPOOL_MYSQL_DATABASE` 等环境变量后，会追加一次真实 `mysqldump` 备份校验。
+
+MySQL 备份配置示例：
+
+```cpp
+#include "MySQL_Connection.h"
+
+Sql::MySQL::Config mysqlConfig;
+mysqlConfig.host = "127.0.0.1";
+mysqlConfig.port = 3306;
+mysqlConfig.user = "root";
+mysqlConfig.password = "secret";
+mysqlConfig.database = "app";
+mysqlConfig.mysqldumpPath = "mysqldump"; // 也可指定完整路径
+
+Sql::DbPoolConfig poolConfig;
+poolConfig.backup.enabled = true;
+poolConfig.backup.backupDirectory = "D:/data/mysql_backups";
+poolConfig.backup.intervalSeconds = 3600;
+poolConfig.backup.maxBackups = 24;
+
+Sql::DbPool& pool = Sql::DbPool::Instance();
+pool.init<Sql::MySQL::Connection>(poolConfig, mysqlConfig);
+```
 
 PostgreSQL 备份组件的实现行为：
 
@@ -922,7 +966,7 @@ pool.InvalidateCachedTable("users"); // 独立连接、外部进程改库或 DDL
 
 通用备份线程（默认关闭）
 ├─ StartBackup() / init 时 backup.enabled=true → 立即备份一次，之后按 intervalSeconds 周期备份
-├─ DbPool 调用已注册的 DbPoolBackupBase → SQLite 使用 sqlite3_backup_*；PostgreSQL 调用 pg_dump 生成 SQL 备份
+├─ DbPool 调用已注册的 DbPoolBackupBase → SQLite 使用 sqlite3_backup_*；MySQL 使用 mysqldump；PostgreSQL 使用 pg_dump
 └─ StopBackup() / shutdown() → 通知停止并 join，等待当前备份完成
 
 统一 SELECT 缓存（默认启用，按行保存）

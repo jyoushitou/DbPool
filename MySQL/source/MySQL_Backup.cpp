@@ -1,0 +1,173 @@
+/// @file        MySQL/source/MySQL_Backup.cpp
+/// @brief       MySQL 备份组件实现：继承 DbPoolBackupBase，调用 mysqldump 并注册到 DbPool
+/// @author      jyoushitou
+/// @date        2026-12-30
+/// @copyright   Copyright (c) 2026
+
+#include "MySQL_Backup.h"
+
+#include "DbPool.h"
+#include "DbPoolProcess.h"
+#include "MySQL_Connection.h"
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace Sql::MySQL
+{
+    namespace
+    {
+        namespace fs = std::filesystem;
+    } // namespace
+
+    /// @brief 构造 MySQL 备份组件
+    MySQLBackupComponent::MySQLBackupComponent() : DbPoolBackupBase("mysql")
+    {
+    }
+
+    /// @brief 校验 MySQL 配置并生成携带连接快照的 Database 备份源
+    bool MySQLBackupComponent::ResolveSource(const std::any& connectionConfig, DbPoolBackupSource& source,
+                                             std::string& error)
+    {
+        source = DbPoolBackupSource{};
+        error.clear();
+
+        const Config* config = std::any_cast<Config>(&connectionConfig);
+        if (config == nullptr)
+        {
+            error = "当前连接池不是 MySQL 连接池";
+            return false;
+        }
+        if (config->database.empty())
+        {
+            error = "MySQL 数据库名为空，无法备份";
+            return false;
+        }
+
+        source.type = DbPoolBackupSourceType::Database;
+        source.identifier = DbPoolBackupBase::SanitizeSourceName(config->database);
+        source.connectionConfig = *config;
+        return true;
+    }
+
+    /// @brief 调用 mysqldump 将当前数据库导出为 SQL 备份文件
+    bool MySQLBackupComponent::BackupToFile(const DbPoolBackupSource& source, const std::string& destination,
+                                            std::string& error)
+    {
+        error.clear();
+        if (source.type != DbPoolBackupSourceType::Database)
+        {
+            error = "MySQL 备份源类型不正确";
+            return false;
+        }
+        const Config* stored = std::any_cast<Config>(&source.connectionConfig);
+        if (stored == nullptr)
+        {
+            error = "MySQL 备份源缺少连接配置";
+            return false;
+        }
+        const Config config = *stored;
+        if (destination.empty())
+        {
+            error = "备份目标文件为空";
+            return false;
+        }
+
+        const std::string executable =
+            config.mysqldumpPath.empty() ? std::string("mysqldump") : config.mysqldumpPath;
+        std::vector<std::string> arguments;
+        arguments.emplace_back("--single-transaction");
+        arguments.emplace_back("--routines");
+        arguments.emplace_back("--events");
+        arguments.emplace_back("--triggers");
+        arguments.emplace_back("--no-tablespaces");
+        arguments.emplace_back("--hex-blob");
+        if (!config.host.empty())
+        {
+            arguments.emplace_back("--host");
+            arguments.emplace_back(config.host);
+        }
+        if (config.port != 0)
+        {
+            arguments.emplace_back("--port");
+            arguments.emplace_back(std::to_string(config.port));
+        }
+        if (!config.user.empty())
+        {
+            arguments.emplace_back("--user");
+            arguments.emplace_back(config.user);
+        }
+        arguments.emplace_back("--result-file");
+        arguments.emplace_back(destination);
+        arguments.emplace_back(config.database);
+
+        std::vector<std::pair<std::string, std::string>> environment;
+        if (!config.password.empty())
+        {
+            environment.emplace_back("MYSQL_PWD", config.password);
+        }
+
+        const fs::path logPath = fs::u8path(destination + ".mysqldump.log");
+        const Sql::Detail::ProcessResult process = Sql::Detail::RunProcess(executable, arguments, environment, logPath);
+        if (!process.error.empty())
+        {
+            error = process.error;
+            if (!process.output.empty())
+            {
+                error += "：" + process.output;
+            }
+            return false;
+        }
+        if (!process.started || process.exitCode != 0)
+        {
+            error = "mysqldump 执行失败（退出码 " + std::to_string(process.exitCode) + "）";
+            if (!process.output.empty())
+            {
+                error += "：" + process.output;
+            }
+            return false;
+        }
+
+        std::error_code fileError;
+        const fs::path outputPath = fs::u8path(destination);
+        if (!fs::exists(outputPath, fileError) || fileError)
+        {
+            error = "mysqldump 未生成备份文件";
+            if (fileError)
+            {
+                error += "：" + fileError.message();
+            }
+            return false;
+        }
+        if (!fs::is_regular_file(outputPath, fileError) || fileError)
+        {
+            error = "mysqldump 生成的备份路径不是普通文件";
+            return false;
+        }
+        return true;
+    }
+
+    /// @brief 向 DbPool 注册 MySQL 备份组件
+    void Connection::RegisterBackupComponent()
+    {
+        DbPool::Instance().SetBackupComponent(std::make_shared<MySQLBackupComponent>());
+    }
+
+    namespace
+    {
+        /// @brief MySQL 适配组件加载时自动向 DbPool 注册备份组件
+        struct MySQLBackupRegistrar
+        {
+            MySQLBackupRegistrar()
+            {
+                Connection::RegisterBackupComponent();
+            }
+        };
+
+        const MySQLBackupRegistrar g_mysqlBackupRegistrar;
+    } // namespace
+} // namespace Sql::MySQL

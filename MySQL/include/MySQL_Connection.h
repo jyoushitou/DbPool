@@ -37,6 +37,8 @@ namespace Sql::MySQL
             port = 3306;
             user = "root";
         }
+
+        std::string mysqldumpPath = "mysqldump"; ///< 备份使用的 mysqldump 可执行文件或 PATH 中的命令名
     };
 
     /// @class       Connection
@@ -62,6 +64,11 @@ namespace Sql::MySQL
 
         /// @brief      使用 Config 连接 MySQL
         bool Connect(const Config& config);
+
+        /// @brief      向 DbPool 注册 MySQL 备份组件
+        /// @note       MySQL 适配组件加载时自动调用，DbPool::init<Connection>() 也会确保注册；
+        ///             业务层通常无需直接调用
+        static void RegisterBackupComponent();
 
         /// @brief      检查连接是否可用
         bool Ping() override;

@@ -147,6 +147,33 @@ namespace Sql
         return name_;
     }
 
+    std::string DbPoolBackupBase::SanitizeSourceName(const std::string& name)
+    {
+        std::string label;
+        label.reserve(name.size());
+        for (const unsigned char value : name)
+        {
+            if (value < 0x20 || value == 0x7f || value == '<' || value == '>' || value == ':' || value == '"' ||
+                value == '/' || value == '\\' || value == '|' || value == '?' || value == '*')
+            {
+                label.push_back('_');
+            }
+            else
+            {
+                label.push_back(static_cast<char>(value));
+            }
+        }
+        while (!label.empty() && (label.back() == ' ' || label.back() == '.'))
+        {
+            label.back() = '_';
+        }
+        if (label.empty() || label == "." || label == "..")
+        {
+            label = "database";
+        }
+        return label;
+    }
+
     /// @brief 执行通用文件备份流程，并由派生类完成实际文件写入
     bool DbPoolBackupBase::Backup(const DbPoolBackupSource& source, const DbPoolBackupConfig& config,
                                   std::string& output, std::string& error)
