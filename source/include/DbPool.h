@@ -61,14 +61,11 @@ namespace Sql
     ///              后台监控线程按 idleTimeoutSeconds 回收临时空闲连接，并清理已失效的借出记录。
     ///              通用备份默认关闭；备份组件由适配组件注册（SQLite 适配组件提供 SQLite 实现），
     ///              也可通过 SetBackupComponent() 替换，核心库不依赖具体备份实现。
-    ///              热点表主键行缓存默认启用：按最近修改频率选择热点表，以主键为键 LRU 缓存行；
-    ///              写入采用写穿并清除对应表缓存。行缓存只由 DbPool 的缓存读接口填充；修改频率统计覆盖
-    ///              所有由本池管理的连接成功执行且能确定目标表的写入（含缓存写接口、借出连接的 DML 辅助接口
-    ///              和可识别目标表的原始 SQL）；
-    ///              DbPool::Query(sql) 默认先查按 SQL 文本的查询结果缓存，未命中再获取连接执行。
-    ///              由 DbPool 借出的 Connection 执行成功的 SELECT 也会写入查询结果缓存，
-    ///              执行成功的其他语句会清空缓存，其中能确定目标表的写入会更新修改频率；
-    ///              独立创建的 Connection 不参与连接池缓存。
+    ///              统一缓存默认启用：以 SQL 文本为键保存成功的 SELECT 结果，结果集按行保存并共享容量、LRU 与 TTL；
+    ///              SelectCachedRow 会生成主键条件 SELECT，仅在表为当前热点表时使用该缓存；DbPool::Query 和
+    ///              由本池借出的 Connection 也读写同一份缓存。修改频率统计覆盖所有由本池管理的连接成功执行且能
+    ///              确定目标表的写入（含缓存写接口、借出连接的 DML 辅助接口和可识别目标表的原始 SQL），按滑动时间窗
+    ///              选出热点表；独立创建的 Connection 不参与连接池缓存和统计。写入采用写穿并清空统一缓存。
     ///              池内队列与借出记录由 mutex_ 保护；可通过 Connection::AsShared<T>() 获取子类共享指针。
     /// @warning     连接对象本身非线程安全，同一条连接同一时刻只能由一个线程使用
     /// @warning     数据库客户端驱动/运行库的生命周期必须覆盖连接池的使用期；
@@ -167,25 +164,24 @@ namespace Sql
         ///             有其他等待者时直接把 shared_ptr 交给队首回调，否则放回空闲队列并刷新空闲计时
         DbPoolResult ReConnection(std::shared_ptr<Connection> conn);
 
-        /// @brief      查询 SQL：先查查询结果缓存，未命中再自动借出连接执行
+        /// @brief      查询 SQL：先查连接池统一缓存，未命中再自动借出连接执行
         /// @param[in]  sql      完整 SQL
-        /// @param[out] cacheHit 可选；true 表示直接命中查询结果缓存，false 表示未命中
+        /// @param[out] cacheHit 可选；true 表示直接命中统一缓存，false 表示未命中
         /// @return     查询结果；缓存未命中且无法获取连接时 status=NotConnected、ok=false，error 提供原因
-        /// @note       查询结果缓存以 SQL 文本为键，只缓存成功的 SELECT 结果（受 maxCachedQueries 限制）；
-        ///             结果集按行保存，每个行项在最后一次使用后 cacheTtlSeconds 秒过期；同一 SQL 仅在整组行均未过期时
-        ///             命中，命中会刷新整组行的时间；
+        /// @note       统一缓存以 SQL 文本为键，只缓存成功的 SELECT 结果；结果集按行保存，所有条目合计最多
+        ///             maxCachedRows 行（空结果条目按 1 行计），共享 LRU 与 cacheTtlSeconds 滑动过期：同一 SQL
+        ///             仅在整组行均未过期时命中，命中会刷新整组行的时间；单个结果集超过容量时不缓存。
         ///             缓存未启用或 SQL 不是 SELECT 时直接执行数据库。由连接池借出的 Connection 成功的 SELECT
-        ///             也会写入该缓存；缓存 DML、QueryNoReturn、InvalidateCachedTable() 和 ClearCache() 会清空
-        ///             查询结果缓存，借出连接成功的写入也会清空缓存。独立创建的 Connection 不参与缓存。
+        ///             也会写入该缓存，成功的非 SELECT 语句会清空统一缓存。本接口不检查热点表；
         ///             缓存未命中时通过 GetConnection() 借出连接，执行
         ///             Connection::Query(sql) 后自动归还；没有空闲连接时不会等待或重试。
-        ///             本接口不复用热点表主键行缓存；SELECT 不计入修改频率，成功写入且识别出目标表时会更新修改频率
+        ///             SELECT 不计入修改频率，成功写入且识别出目标表时会更新修改频率
         QueryResult Query(const std::string& sql, bool* cacheHit = nullptr);
 
         /// @brief      自动借出连接并执行不返回结果集的 SQL
         /// @param[in]  sql 完整 SQL
         /// @return     true 执行成功；false 无法获取连接或执行失败
-        /// @note       内部自动借出并归还连接；没有空闲连接时不会等待。成功后清空主键行缓存和查询结果缓存；
+        /// @note       内部自动借出并归还连接；没有空闲连接时不会等待。成功后清空统一缓存；
         ///             写入会在识别出目标表时计入修改频率。独立连接修改数据后仍需手动失效
         bool QueryNoReturn(const std::string& sql);
 
@@ -242,15 +238,17 @@ namespace Sql
         /// @brief      获取备份状态快照
         DbPoolBackupStatus GetBackupStatus();
 
-        /// @brief      按主键读取一行；热点表优先命中连接池行缓存
+        /// @brief      按主键读取一行；热点表优先命中连接池统一缓存
         /// @param[in]  table      表名；必须是当前数据库中存在且带主键的表
         /// @param[in]  primaryKey 主键列与值，必须完整覆盖该表主键且值非 NULL，顺序不限
         /// @param[out] cacheHit   可选；true 表示本次直接命中缓存，false 表示未命中
-        /// @return     查询结果；未命中时回源数据库，成功且只返回一行时会按热点规则写入缓存
-        /// @note       缓存未启用或表不是当前热点表时，本接口只执行数据库查询。表无主键、表结构不存在、
+        /// @return     查询结果；未命中时回源数据库，表为当前热点表时成功结果会写入统一缓存
+        /// @note       本接口按主键条件生成 SELECT，并只在该表为当前热点表时读写统一缓存；与 DbPool::Query 或
+        ///             借出连接使用相同 SQL 时共享同一条目。缓存未启用或表不是当前热点表时只执行数据库查询。
+        ///             表无主键、表结构不存在、
         ///             主键字段不完整或主键值为 NULL 时返回 status=InvalidParam；连接池未初始化时返回
-        ///             status=NotConnected。行缓存只由本接口写入；修改频率统计覆盖所有由本池管理的连接成功执行的
-        ///             可识别表写入（含本接口、缓存写接口和借出连接），独立连接修改数据后需调用
+        ///             status=NotConnected。修改频率统计覆盖所有由本池管理的连接成功执行的
+        ///             可识别表写入（含缓存写接口和借出连接），独立连接修改数据后需调用
         ///             InvalidateCachedTable()
         QueryResult SelectCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey,
                                     bool* cacheHit = nullptr);
@@ -279,7 +277,8 @@ namespace Sql
         DbResult DeleteCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey);
 
         /// @brief      清除指定表的缓存行（不重置修改频率统计）
-        /// @note       独立创建的 Connection、外部进程直接写库或切换后端后应调用本接口；
+        /// @note       清空整个统一缓存（不重置修改频率统计）。缓存按 SQL 文本存储，无法只清除指定表的条目；
+        ///             独立创建的 Connection、外部进程直接写库或切换后端后应调用本接口，
         ///             由本连接池借出的 Connection 成功写入时会自动清空缓存
         void InvalidateCachedTable(const std::string& table);
 
@@ -316,16 +315,16 @@ namespace Sql
         /// @return     等待在锁外关闭的连接列表
         std::vector<std::shared_ptr<Connection>> TakeConnectionsLocked(bool& hadBorrowed);
 
-        /// @brief 热点表主键行缓存与修改频率统计的内部状态
+        /// @brief 统一缓存与修改频率统计的内部状态
         struct CacheState;
 
-        /// @brief 将借出连接成功执行的查询结果写入查询结果缓存或清空缓存
+        /// @brief 将借出连接成功执行的查询结果写入统一缓存或清空缓存
         void RecordConnectionQuery(const std::string& sql, const QueryResult& result);
 
         /// @brief 借出连接成功执行原始 SQL 后清空缓存，并在可识别目标表时计入修改频率
         void RecordConnectionWrite(const std::string& sql);
 
-        /// @brief 借出连接通过已知表名的 DML 接口成功写入后更新该表缓存和修改频率
+        /// @brief 借出连接通过已知表名的 DML 接口成功写入后清空统一缓存并更新修改频率
         void RecordConnectionTableWrite(const std::string& table);
 
         /// @brief 备份线程主循环：立即备份一次，之后按间隔周期备份
@@ -351,6 +350,6 @@ namespace Sql
         bool backupStop_ = false;                                ///< 备份线程停止标志
         bool backupRunning_ = false;                             ///< 备份任务是否正在运行
         bool shuttingDown_ = false;                              ///< shutdown 正在执行，阻止新的备份启动
-        std::unique_ptr<CacheState> cacheState_;                 ///< 热点表主键行缓存与修改频率状态
+        std::unique_ptr<CacheState> cacheState_;                 ///< 统一缓存与修改频率状态
     };
 } // namespace Sql

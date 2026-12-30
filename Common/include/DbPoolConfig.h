@@ -47,6 +47,6 @@ namespace Sql
         int idleTimeoutSeconds = 60;         ///< 临时连接最大空闲秒数
         std::size_t waitQueueMax = 1000;     ///< 等待队列上限；0 表示不允许排队
         DbPoolBackupConfig backup;           ///< 通用备份配置（默认关闭）
-        DbPoolCacheConfig cache;             ///< 热点表主键行缓存配置（默认启用）
+        DbPoolCacheConfig cache;             ///< 统一缓存与热点表统计配置（默认启用）
     };
 } // namespace Sql

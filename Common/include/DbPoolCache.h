@@ -1,5 +1,5 @@
 /// @file        Common/include/DbPoolCache.h
-/// @brief       连接池主键行缓存与查询结果缓存配置
+/// @brief       连接池统一缓存配置
 /// @author      jyoushitou
 /// @date        2026-12-30
 /// @copyright   Copyright (c) 2026
@@ -23,10 +23,10 @@ namespace Sql
     ///          清空缓存，但不计入表修改频率。独立创建的 Connection 不读写连接池缓存，也不计入统计。
     struct DbPoolCacheConfig
     {
-        bool enabled = true;                ///< 是否启用主键行缓存、查询结果缓存与修改频率统计
+        bool enabled = true;                ///< 是否启用统一缓存与修改频率统计
         unsigned int hotWindowSeconds = 60; ///< 热点表统计时间窗（秒），启用时必须大于 0
-        std::size_t hotTableCount = 1;      ///< 缓存最近修改最频繁的表数量，启用时必须大于 0
+        std::size_t hotTableCount = 1;      ///< 选择最近修改最频繁的表数量，启用时必须大于 0
         std::size_t maxCachedRows = 1024;   ///< 统一缓存最多保存的行数（空结果条目按 1 行计），启用时必须大于 0
-        unsigned int cacheTtlSeconds = 24U * 60U * 60U; ///< 缓存行/查询结果行最后一次使用后的过期时间（秒），默认 24 小时
+        unsigned int cacheTtlSeconds = 24U * 60U * 60U; ///< 统一缓存行最后一次使用后的过期时间（秒），默认 24 小时
     };
 } // namespace Sql

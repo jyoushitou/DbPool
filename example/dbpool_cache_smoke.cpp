@@ -1,5 +1,5 @@
 /// @file        dbpool_cache_smoke.cpp
-/// @brief       连接池热点表主键行缓存冒烟测试
+/// @brief       连接池统一缓存冒烟测试
 /// @author      jyoushitou
 /// @date        2026-12-30
 /// @copyright   Copyright (c) 2026
@@ -146,7 +146,7 @@ int main()
         return Fail("second DbPool::Query() should hit the query cache");
     }
 
-    // 由连接池借出的 Connection 执行成功的 SELECT 也应写入查询结果缓存
+    // 由连接池借出的 Connection 执行成功的 SELECT 也应写入统一缓存
     const std::string borrowedRawSql = "SELECT score FROM items WHERE id = 1;";
     {
         std::shared_ptr<Sql::Connection> connection = pool.GetConnection();

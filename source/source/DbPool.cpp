@@ -463,7 +463,7 @@ namespace Sql
             }
             if (info.primaryKeyColumns.empty())
             {
-                error = "表没有主键，无法使用主键行缓存：" + table;
+                error = "表没有主键，无法使用缓存读取：" + table;
                 return false;
             }
             return true;
@@ -1460,7 +1460,7 @@ namespace Sql
         return result;
     }
 
-    /// @brief 记录借出连接成功执行的查询：SELECT 写入查询结果缓存，其他语句清空缓存
+    /// @brief 记录借出连接成功执行的查询：SELECT 写入统一缓存，其他语句清空缓存
     void DbPool::RecordConnectionQuery(const std::string& sql, const QueryResult& result)
     {
         if (!result.ok)
@@ -1497,7 +1497,7 @@ namespace Sql
         cacheState_->OnTableModified(table);
     }
 
-    /// @brief 先查 SQL 查询结果缓存，未命中再自动借出连接执行查询
+    /// @brief 先查统一缓存，未命中再自动借出连接执行查询
     QueryResult DbPool::Query(const std::string& sql, bool* cacheHit)
     {
         if (cacheHit != nullptr)

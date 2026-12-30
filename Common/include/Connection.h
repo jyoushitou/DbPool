@@ -27,7 +27,7 @@ namespace Sql
     ///              各数据库适配组件都必须实现的 Ping / 执行 / 查询接口，并提供基于 QueryNoReturn 的
     ///              通用 Insert / Update / Delete / DeleteWhere 与 ExecuteDDL 辅助接口。
     ///              由 DbPool 创建并借出的连接会把 Query 和各 Select* 辅助接口成功执行的 SELECT 结果写入
-    ///              所属连接池的查询结果缓存；成功执行其他语句时清空缓存，其中写入会计入所属连接池的
+    ///              所属连接池的统一缓存；成功执行其他语句时清空缓存，其中写入会计入所属连接池的
     ///              表修改频率（DML 辅助接口使用已知表名，原始 SQL 使用解析出的目标表名）。独立连接不参与缓存。
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
     class Connection : public std::enable_shared_from_this<Connection>
@@ -89,7 +89,7 @@ namespace Sql
         /// @brief      执行 SQL 并返回通用结果
         /// @param[in]  sql 完整 SQL
         /// @return     通用查询结果；失败时 ok 为 false、status 为具体状态且 error 有原因
-        /// @note       连接由 DbPool 借出且执行成功时，SELECT 结果会写入所属连接池的查询结果缓存，
+        /// @note       连接由 DbPool 借出且执行成功时，SELECT 结果会写入所属连接池的统一缓存，
         ///             其他成功语句会清空所属连接池的缓存，其中写入会在识别到目标表时计入表修改频率；
         ///             独立创建的 Connection 不参与连接池缓存
         QueryResult Query(const std::string& sql);
