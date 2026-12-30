@@ -7,7 +7,6 @@
 #pragma once
 
 #include <any>
-#include <cstddef>
 #include <string>
 
 namespace Sql
@@ -36,7 +35,7 @@ namespace Sql
     /// @class       DbPoolBackupBase
     /// @brief       连接池备份组件基类
     /// @details     DbPool 负责周期调度、互斥、状态和后台线程；本基类负责文件型备份的通用流程：创建输出目录、
-    ///              生成 UTC 时间戳备份文件名、备份失败时清理半成品、按 maxBackups 清理历史备份。
+    ///              生成本地时间戳备份文件名、备份失败时清理半成品、按 maxBackups 清理历史备份。
     ///              派生类实现 ResolveSource() 和 BackupToFile()，并在构造时提供组件名称。
     class DbPoolBackupBase
     {

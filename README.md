@@ -675,8 +675,9 @@ pool.shutdown();   // shutdown() 也会自动停止备份任务
 
 - `Name()`：返回构造时传入的组件名称，用于状态和日志。
 - `ResolveSource(connectionConfig, source, error)`：纯虚函数，由派生类从连接池保存的后端连接配置解析备份源。
-- `Backup(source, config, output, error)`：基类已实现并声明为 `final`，统一负责创建备份目录、生成带 UTC 时间戳的
+- `Backup(source, config, output, error)`：基类已实现并声明为 `final`，统一负责创建备份目录、生成带本地时间戳的
   唯一文件名、调用 `BackupToFile()`、备份失败时删除半成品，成功后按 `maxBackups` 清理同一源文件的历史备份。
+- 文件名时间戳来自 `Utils::Time::getNowtimeMs()`，并归一化为 `YYYYMMDD-HHMMSS-mmm`。
 - `BackupToFile(source, destination, error)`：受保护的纯虚函数，由派生类完成实际文件复制。
 - 周期调度、线程、状态、互斥和 `enabled` 自动启动由 DbPool 统一管理；派生组件只需实现
   `ResolveSource()` 和 `BackupToFile()`，无需重复处理目录、命名和保留策略。
@@ -709,7 +710,7 @@ SQLite 备份组件的实现行为：
 - 备份源是当前连接池使用的 SQLite 文件路径；`:memory:`、`SQLITE_OPEN_MEMORY` 和 `file:` URI 路径不支持备份，
   `StartBackup()` 返回 `InvalidParam`。
 - `backupDirectory` 为空时使用源数据库所在目录；指定目录不存在时会自动创建。
-- 每次备份生成独立文件，命名为 `<源数据库文件名>.backup-<UTC 时间 YYYYMMDD-HHMMSS-mmm>.bak`，例如
+- 每次备份生成独立文件，命名为 `<源数据库文件名>.backup-<本地时间 YYYYMMDD-HHMMSS-mmm>.bak`，例如
   `app.db.backup-20261230-080000-123.bak`。`maxBackups` 只统计并清理由 SQLite 组件生成的、同一源数据库的历史备份。
 
 ### 常用参数

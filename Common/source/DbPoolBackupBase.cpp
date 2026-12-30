@@ -7,9 +7,6 @@
 #include "DbPoolBackup.h"
 
 #include <algorithm>
-#include <chrono>
-#include <cstdio>
-#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <string>
@@ -25,25 +22,19 @@ namespace Sql
     {
         namespace fs = std::filesystem;
 
-        /// @brief 生成 UTC 时间戳，格式为 YYYYMMDD-HHMMSS-mmm
-        std::string BackupTimestamp()
+        /// @brief 使用 Utils 当前时间生成备份文件名时间戳，格式为 YYYYMMDD-HHMMSS-mmm（本地时间）
+        bool BackupTimestamp(std::string& timestamp, std::string& error)
         {
-            using namespace std::chrono;
-
-            const auto now = system_clock::now();
-            const auto millis = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
-            const std::time_t time = system_clock::to_time_t(now);
-            std::tm utc{};
-#ifdef _WIN32
-            gmtime_s(&utc, &time);
-#else
-            gmtime_r(&time, &utc);
-#endif
-            char buffer[32] = {};
-            std::snprintf(buffer, sizeof(buffer), "%04d%02d%02d-%02d%02d%02d-%03d", utc.tm_year + 1900,
-                          utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec,
-                          static_cast<int>(millis));
-            return buffer;
+            const std::string now = Utils::Time::getNowtimeMs();
+            if (now.size() < 23 || now[4] != '-' || now[7] != '-' || now[10] != ' ' || now[13] != ':' ||
+                now[16] != ':' || now[19] != '.')
+            {
+                error = "获取当前时间失败";
+                return false;
+            }
+            timestamp = now.substr(0, 4) + now.substr(5, 2) + now.substr(8, 2) + "-" + now.substr(11, 2) +
+                        now.substr(14, 2) + now.substr(17, 2) + "-" + now.substr(20, 3);
+            return true;
         }
 
         /// @brief 只清理由本基类生成、且属于指定源数据库的备份文件
@@ -52,12 +43,16 @@ namespace Sql
             return sourcePath.filename().u8string() + ".backup-";
         }
 
-        /// @brief 在目标目录生成带 UTC 时间戳的唯一备份文件路径
+        /// @brief 在目标目录生成带本地时间戳的唯一备份文件路径
         bool BuildBackupPath(const fs::path& sourcePath, const fs::path& directory, fs::path& destination,
                              std::string& error)
         {
             const std::string prefix = BackupFilePrefix(sourcePath);
-            const std::string timestamp = BackupTimestamp();
+            std::string timestamp;
+            if (!BackupTimestamp(timestamp, error))
+            {
+                return false;
+            }
             for (int index = 0; index < 1000; ++index)
             {
                 std::string name = prefix + timestamp;
