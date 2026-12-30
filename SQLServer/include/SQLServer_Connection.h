@@ -71,9 +71,6 @@ namespace Sql::SQLServer
         /// @brief      关闭当前连接并释放底层句柄（可重复调用）
         void Close() noexcept override;
 
-        /// @brief      执行不返回结果集的 SQL
-        bool QueryNoReturn(const std::string& sql) override;
-
         // === SQL Server 专属 DDL 扩展 ===
 
         /// @brief      保留基类的 Create(table, definition)
@@ -109,6 +106,9 @@ namespace Sql::SQLServer
 
         /// @brief 执行后端原始查询（由基类 Query() 统一做开关检查）
         QueryResult QueryImpl(const std::string& sql) override;
+
+        /// @brief 执行无返回结果的原始 SQL（由基类 QueryNoReturn() 统一上报所属连接池）
+        bool QueryNoReturnImpl(const std::string& sql) override;
 
         /// @brief 查询当前数据库中的所有表名
         bool QueryTableNames(std::vector<std::string>& names) override;

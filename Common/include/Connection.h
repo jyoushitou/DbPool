@@ -19,11 +19,15 @@
 
 namespace Sql
 {
+    class DbPool;
+
     /// @class       Connection
     /// @brief       通用单连接基类（单连接对象的基类）
     /// @details     保存连接池需要的公共元数据（临时连接标记、最后使用时间），并约定
     ///              各数据库适配组件都必须实现的 Ping / 执行 / 查询接口，并提供基于 QueryNoReturn 的
     ///              通用 Insert / Update / Delete / DeleteWhere 与 ExecuteDDL 辅助接口。
+    ///              由 DbPool 创建并借出的连接会把 Query 和各 Select* 辅助接口成功执行的 SELECT 结果写入
+    ///              所属连接池的查询结果缓存，成功执行其他查询或写入时清空缓存；独立连接不参与连接池缓存。
     /// @warning     非线程安全，同一条连接同一时刻只能由一个线程使用
     class Connection : public std::enable_shared_from_this<Connection>
     {
@@ -76,11 +80,15 @@ namespace Sql
         /// @brief      执行不返回结果集的 SQL
         /// @param[in]  sql 完整 SQL
         /// @return     true 执行成功；false 未连接或执行失败
-        virtual bool QueryNoReturn(const std::string& sql) = 0;
+        /// @note       连接由 DbPool 借出时，执行成功会清空所属连接池的缓存（保留修改频率统计）；
+        ///             独立创建的 Connection 不参与连接池缓存。后端通过 QueryNoReturnImpl() 实现原始执行
+        bool QueryNoReturn(const std::string& sql);
 
         /// @brief      执行 SQL 并返回通用结果
         /// @param[in]  sql 完整 SQL
         /// @return     通用查询结果；失败时 ok 为 false、status 为具体状态且 error 有原因
+        /// @note       连接由 DbPool 借出且执行成功时，SELECT 结果会写入所属连接池的查询结果缓存，
+        ///             其他成功语句会清空所属连接池的缓存；独立创建的 Connection 不参与连接池缓存
         QueryResult Query(const std::string& sql);
 
         /// @brief      全表查询（原始 SQL 片段）
@@ -359,12 +367,19 @@ namespace Sql
         /// @brief 各后端的原始查询实现（由基类 Query() 统一做开关检查）
         virtual QueryResult QueryImpl(const std::string& sql) = 0;
 
+        /// @brief 各后端的无结果集执行实现（由基类 QueryNoReturn() 统一上报所属连接池）
+        virtual bool QueryNoReturnImpl(const std::string& sql) = 0;
+
         bool TempConnect;         ///< 连接类型：true 临时连接
         std::time_t LastUsedTime; ///< 最后一次使用时间（Utils::Time 时间戳）
         bool Connecting = false;  ///< 是否已连接
         QueryTableMap tableStructures; ///< 当前数据库下所有表的结构（表名 -> 表结构）
 
     private:
+        /// @brief 执行后端查询并将成功结果回报给所属连接池
+        QueryResult QueryWithReport(const std::string& sql);
+
+        DbPool* ownerPool_ = nullptr; ///< 所属连接池；独立创建的连接为空
         bool ddlEnabled_ = true;      ///< 是否允许执行 DDL 接口
         bool rawQueryEnabled_ = true; ///< 是否允许直接使用 Query 执行裸 SQL
         bool forcePaginationEnabled_ = false; ///< 是否强制 Select 查询辅助接口携带分页参数

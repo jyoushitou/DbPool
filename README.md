@@ -66,8 +66,8 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   用于不返回结果集的 SQL
 - 🔥 **热点表主键行缓存（默认启用）** — `DbPool` 按最近修改频率自动选择热点表，主键行按 LRU 缓存；使用缓存读写接口时
   写穿数据库、清除对应表缓存并更新修改频率；行项默认 24 小时滑动过期
-- 🧠 **查询结果缓存（默认启用）** — `DbPool::Query(sql)` 按 SQL 文本缓存成功的 `SELECT` 结果；缓存 DML、`QueryNoReturn()`
-  和手动失效都会清空查询结果缓存；结果按行保存，行项默认 24 小时滑动过期
+- 🧠 **查询结果缓存（默认启用）** — `DbPool::Query(sql)` 和连接池借出的 `Connection` 按 SQL 文本缓存成功的 `SELECT`
+  结果；写入、`QueryNoReturn()` 和手动失效都会清空查询结果缓存；结果按行保存，行项默认 24 小时滑动过期
 - 💾 **通用备份接口（默认关闭，SQLite 组件实现）** — `DbPool` 提供与数据库无关的备份配置、启停、状态与定时调度，
   备份组件可通过继承 `DbPoolBackupBase` 替换；SQLite 适配组件提供在线备份实现，未注册备份组件时启动备份
   会抛出 `std::runtime_error`
@@ -656,11 +656,15 @@ if (!pool.QueryNoReturn("UPDATE users SET name = 'new' WHERE id = 1;"))
   `cacheHit` 可传空。
 - `QueryNoReturn(sql)`：自动借出连接并调用 `Connection::QueryNoReturn(sql)`，返回是否执行成功；结束后自动归还连接。
   成功后清空主键行缓存和查询结果缓存（不改变修改频率统计）。适合执行 DML/DDL；也可以继续手动借出连接执行 SQL。
+- 通过 `GetConnection()` 借出的 `Connection` 执行成功的 `SELECT`（包括 `Query` 和各 `Select*` 辅助接口）也会写入
+  同一查询结果缓存；成功执行非 `SELECT` 的 `Query`、`QueryNoReturn` 及 DML/DDL 会清空缓存。
+  借出连接不会写入主键行缓存，也不计入修改频率。
 - 无法借出连接（未初始化、已关闭或当前没有空闲连接）且查询未命中缓存时，`Query()` 返回 `status=NotConnected` 且
   `error` 给出原因，`QueryNoReturn()` 返回 `false`；不会进入等待队列。
 - 连接上的裸 SQL 开关等设置会影响本次执行；两个接口都不计入热点表修改频率。`Query()` 使用按 SQL 文本的查询结果缓存，
   不复用热点表主键行缓存；缓存 DML、`QueryNoReturn()`、`InvalidateCachedTable()` 和 `ClearCache()` 都会清空
-  查询结果缓存。直接通过 `Connection` 修改数据后仍需调用 `InvalidateCachedTable()` 或 `ClearCache()`。
+  查询结果缓存。独立创建的 `Connection` 不参与连接池缓存，外部直接改库后仍需调用 `InvalidateCachedTable()` 或
+  `ClearCache()`。
 
 ### 通用备份接口（默认关闭，SQLite 组件实现）
 
@@ -755,7 +759,7 @@ SQLite 备份组件的实现行为：
 
 ### 热点表主键行缓存与查询结果缓存（默认启用）
 
-`DbPool` 内置热点表主键行缓存和 `Query(sql)` 使用的查询结果缓存，默认配置位于 `DbPoolConfig::cache`：
+`DbPool` 内置热点表主键行缓存和查询结果缓存，默认配置位于 `DbPoolConfig::cache`：
 
 ```cpp
 struct DbPoolCacheConfig
@@ -778,16 +782,19 @@ struct DbPoolCacheConfig
   每个主键行项在最后一次命中后 `cacheTtlSeconds` 秒过期（默认 24 小时），过期后下一次读取回源。
 - 写入采用**写穿**：缓存写接口同步写入数据库，成功后立即清除该表的全部缓存行（下一次读回源重新建立缓存），并记录
   一次表修改；表不再属于热点表时，其缓存行会被移除。
-- 查询结果缓存独立于热点表行缓存：`Query(sql)` 以完整 SQL 文本为键缓存成功的 `SELECT` 查询结果，不受热点表选择影响，
-  按 `maxCachedQueries` 做 LRU；每个结果集按行保存，每个行项独立记录最近使用时间并默认 24 小时滑动过期，
-  同一 SQL 仅在整组行均未过期时命中，命中会刷新整组行时间。`Query(sql, &cacheHit)` 会先查该缓存，未命中才获取连接执行。
-  `Query()` 不使用主键行缓存；`SelectCachedRow()` 不使用查询结果缓存。
+- 查询结果缓存独立于热点表行缓存：`DbPool::Query(sql)` 或由 `DbPool` 借出的 `Connection` 执行成功的 `SELECT`，
+  会以完整 SQL 文本为键缓存查询结果，不受热点表选择影响，按 `maxCachedQueries` 做 LRU；每个结果集按行保存，
+  每个行项独立记录最近使用时间并默认 24 小时滑动过期，同一 SQL 仅在整组行均未过期时命中，命中会刷新整组行时间。
+  `DbPool::Query(sql, &cacheHit)` 会先查该缓存，未命中才获取连接执行。`Query()` 不使用主键行缓存；
+  `SelectCachedRow()` 不使用查询结果缓存。
 - 缓存写入成功（`InsertCachedRow` / `UpdateCachedRow` / `DeleteCachedRow`）会清除该表主键行缓存，并清空全部查询结果缓存
-  （因为查询结果缓存不记录 SQL 涉及的表）；`QueryNoReturn()` 成功后会清空两类缓存但保留修改频率统计。
-- `enabled` 为 `false` 时，所有缓存读写接口和 `Query()` 仍执行数据库操作，但不读写缓存、不记录修改频率。
+  （因为查询结果缓存不记录 SQL 涉及的表）；`QueryNoReturn()` 和借出连接成功的非 `SELECT` 写入也会清空两类缓存，
+  但保留修改频率统计。
+- `enabled` 为 `false` 时，所有缓存接口、`Query()` 和借出连接仍执行数据库操作，但不读写缓存、不记录修改频率。
 - 表必须有主键才能使用缓存接口（无主键返回 `InvalidParam`）；`primaryKey` 必须完整覆盖主键列，顺序不限，值不能为 NULL。
-- 直接通过 `Connection` 的 `Query` / `QueryNoReturn` / DML / DDL 不经过这两个缓存，也不会更新修改频率；外部直接改库、
-  执行 DDL 或切换连接池后端后，应调用 `InvalidateCachedTable(table)` 或 `ClearCache()`。
+- 由 `DbPool` 借出的 `Connection` 执行成功的 `SELECT` 会写入查询结果缓存；其 `Query` / `QueryNoReturn` / DML / DDL
+  不会写入主键行缓存，也不会计入修改频率。独立创建的 `Connection` 不参与连接池缓存；外部直接改库、执行 DDL
+  或切换连接池后端后，应调用 `InvalidateCachedTable(table)` 或 `ClearCache()`。
 - 缓存仅在当前进程内有效，不保证与其他进程的写入一致；多进程同时写同一张表时，需要在写后主动失效或缩短时间窗。
 - `init` 和 `shutdown` 会清空两类缓存与修改频率统计；启用缓存时 `hotWindowSeconds`、`hotTableCount`、
   `maxCachedRows`、`maxCachedQueries`、`cacheTtlSeconds` 都必须大于 0，否则 `init` 返回 `InvalidParam`。
@@ -801,6 +808,8 @@ struct DbPoolCacheConfig
 - `DeleteCachedRow(table, primaryKey)`：按主键写穿删除一行，成功后清除该表缓存并记录一次修改。
 - `Query(sql, cacheHit)`：先查按 SQL 文本保存的行组缓存，未命中再自动借出连接执行；只缓存成功的 `SELECT` 结果，
   整组行都未过期才命中。
+- 借出的 `Connection`：使用 `Query` / `Select*` 成功执行 `SELECT` 后，相同 SQL 的 `DbPool::Query()` 可直接命中；
+  成功的写入会清空缓存。独立 `Connection` 的查询不会进入连接池缓存。
 - `InvalidateCachedTable(table)`：清除指定表的缓存行并清空全部查询结果缓存（不重置修改频率统计）。
 - `ClearCache()`：清空全部主键行缓存、查询结果缓存和修改频率统计。
 
@@ -825,7 +834,7 @@ pool.UpdateCachedRow("users", {{"name", "alice2"}}, {{"id", "1"}});
 bool hit = false;
 Sql::QueryResult row = pool.SelectCachedRow("users", {{"id", "1"}}, &hit); // 首次未命中并回源
 row = pool.SelectCachedRow("users", {{"id", "1"}}, &hit);                   // 热点表行缓存命中
-pool.InvalidateCachedTable("users"); // 外部直接改库或 DDL 后手动失效
+pool.InvalidateCachedTable("users"); // 独立连接、外部进程改库或 DDL 后手动失效
 ```
 
 ### 常用参数
@@ -876,8 +885,9 @@ MySQL / SQLite / PostgreSQL / SQL Server 适配组件都只提供单连接对象
    └─ 行项在最后一次命中后 cacheTtlSeconds 秒过期（默认 24 小时），过期后回源
 
 查询结果缓存（默认启用）
-└─ Query(sql) → 按 SQL 文本查行组缓存：整组行均未过期才命中并刷新所有行时间；否则借连接执行，成功 SELECT
-   按 maxCachedQueries 缓存结果，每个结果集拆成行项，行项在最后一次使用后 cacheTtlSeconds 秒过期
+├─ DbPool::Query(sql) → 按 SQL 文本查行组缓存：整组行均未过期才命中并刷新所有行时间；否则借连接执行
+├─ 借出的 Connection 执行成功 SELECT → 按 SQL 文本写入同一查询结果缓存；成功写入清空缓存（保留修改频率统计）
+└─ 成功 SELECT → 按 maxCachedQueries 缓存结果，每个结果集拆成行项，行项在最后一次使用后 cacheTtlSeconds 秒过期
 ```
 
 ### 等待队列上限

@@ -93,19 +93,17 @@ int main()
         return Fail("DbPool::init() with cache failed");
     }
 
+    Sql::SQLite::Connection directConnection(true);
+    if (!directConnection.Connect(sqliteConfig))
+    {
+        return Fail("independent SQLite connection for write-through checks failed");
+    }
     const auto readRow = [&pool](const std::string& table, const std::vector<Sql::DbFieldValue>& primaryKey,
                                  bool& hit)
     { return pool.SelectCachedRow(table, primaryKey, &hit); };
-    const auto directQuery = [&pool](const std::string& sql)
+    const auto directQuery = [&directConnection](const std::string& sql)
     {
-        std::shared_ptr<Sql::Connection> connection = pool.GetConnection();
-        if (!connection)
-        {
-            return Sql::QueryResult{};
-        }
-        Sql::QueryResult result = connection->Query(sql);
-        pool.ReConnection(std::move(connection));
-        return result;
+        return directConnection.Query(sql);
     };
     const auto insertItem = [&pool](const std::string& id, const std::string& name, const std::string& score)
     { return pool.InsertCachedRow("items", {{"id", id}, {"name", name}, {"score", score}}); };
@@ -147,6 +145,150 @@ int main()
     if (!queryResult.ok || !queryHit || Cell(queryResult, 0, 0) != "one")
     {
         return Fail("second DbPool::Query() should hit the query cache");
+    }
+
+    // 由连接池借出的 Connection 执行成功的 SELECT 也应写入查询结果缓存
+    {
+        std::shared_ptr<Sql::Connection> connection = pool.GetConnection();
+        if (!connection)
+        {
+            return Fail("GetConnection() for borrowed query cache test failed");
+        }
+        if (connection->Create("borrowed_cache_t", "id INTEGER PRIMARY KEY, v TEXT") != Sql::DbResult::Success ||
+            !connection->QueryNoReturn("INSERT INTO borrowed_cache_t (id, v) VALUES (1, 'first');"))
+        {
+            pool.ReConnection(std::move(connection));
+            return Fail("creating borrowed query cache test data failed");
+        }
+        pool.ReConnection(std::move(connection));
+    }
+
+    const std::string borrowedSql = "SELECT v FROM borrowed_cache_t WHERE id = 1;";
+    {
+        std::shared_ptr<Sql::Connection> connection = pool.GetConnection();
+        if (!connection)
+        {
+            return Fail("GetConnection() for borrowed raw query failed");
+        }
+        Sql::QueryResult result = connection->Query(borrowedSql);
+        if (!result.ok || Cell(result, 0, 0) != "first")
+        {
+            pool.ReConnection(std::move(connection));
+            return Fail("borrowed Connection::Query() failed");
+        }
+        pool.ReConnection(std::move(connection));
+    }
+    queryHit = false;
+    queryResult = pool.Query(borrowedSql, &queryHit);
+    if (!queryResult.ok || !queryHit || Cell(queryResult, 0, 0) != "first")
+    {
+        return Fail("SELECT executed by a borrowed connection was not recorded in the query cache");
+    }
+
+    const std::string borrowedSelectSql = "select v from borrowed_cache_t;";
+    {
+        std::shared_ptr<Sql::Connection> connection = pool.GetConnection();
+        if (!connection)
+        {
+            return Fail("GetConnection() for borrowed select helper failed");
+        }
+        Sql::QueryResult result = connection->Select(std::vector<std::string>{"v"}, "borrowed_cache_t");
+        if (!result.ok || Cell(result, 0, 0) != "first")
+        {
+            pool.ReConnection(std::move(connection));
+            return Fail("borrowed Connection::Select() failed");
+        }
+        pool.ReConnection(std::move(connection));
+    }
+    queryHit = false;
+    queryResult = pool.Query(borrowedSelectSql, &queryHit);
+    if (!queryResult.ok || !queryHit || Cell(queryResult, 0, 0) != "first")
+    {
+        return Fail("SELECT helper executed by a borrowed connection was not recorded in the query cache");
+    }
+
+    {
+        std::shared_ptr<Sql::Connection> connection = pool.GetConnection();
+        if (!connection)
+        {
+            return Fail("GetConnection() for borrowed QueryNoReturn() failed");
+        }
+        const bool updated =
+            connection->QueryNoReturn("UPDATE borrowed_cache_t SET v = 'second' WHERE id = 1;");
+        pool.ReConnection(std::move(connection));
+        if (!updated)
+        {
+            return Fail("borrowed Connection::QueryNoReturn() failed");
+        }
+    }
+    queryHit = true;
+    queryResult = pool.Query(borrowedSql, &queryHit);
+    if (!queryResult.ok || queryHit || Cell(queryResult, 0, 0) != "second")
+    {
+        return Fail("borrowed Connection::QueryNoReturn() did not invalidate the query cache");
+    }
+
+    {
+        std::shared_ptr<Sql::Connection> connection = pool.GetConnection();
+        if (!connection)
+        {
+            return Fail("GetConnection() for borrowed non-SELECT Query() failed");
+        }
+        Sql::QueryResult updated =
+            connection->Query("UPDATE borrowed_cache_t SET v = 'third' WHERE id = 1;");
+        pool.ReConnection(std::move(connection));
+        if (!updated.ok)
+        {
+            return Fail("borrowed non-SELECT Connection::Query() failed");
+        }
+    }
+    queryHit = true;
+    queryResult = pool.Query(borrowedSql, &queryHit);
+    if (!queryResult.ok || queryHit || Cell(queryResult, 0, 0) != "third")
+    {
+        return Fail("non-SELECT Query() executed by a borrowed connection did not invalidate the cache");
+    }
+
+    {
+        std::shared_ptr<Sql::Connection> connection = pool.GetConnection();
+        if (!connection)
+        {
+            return Fail("GetConnection() for borrowed DML helper failed");
+        }
+        const Sql::DbResult updated = connection->Update(
+            "borrowed_cache_t", {{"v", "fourth"}}, {{"id", Sql::DbCompareOp::Equal, "1"}});
+        pool.ReConnection(std::move(connection));
+        if (updated != Sql::DbResult::Success)
+        {
+            return Fail("borrowed Connection::Update() failed");
+        }
+    }
+    queryHit = true;
+    queryResult = pool.Query(borrowedSql, &queryHit);
+    if (!queryResult.ok || queryHit || Cell(queryResult, 0, 0) != "fourth")
+    {
+        return Fail("DML executed by a borrowed connection did not invalidate the query cache");
+    }
+
+    const std::string standaloneSql = "SELECT v AS standalone_value FROM borrowed_cache_t WHERE id = 1;";
+    {
+        Sql::SQLite::Connection standalone(true);
+        if (!standalone.Connect(sqliteConfig))
+        {
+            return Fail("standalone SQLite connection for cache isolation test failed");
+        }
+        Sql::QueryResult result = standalone.Query(standaloneSql);
+        standalone.Close();
+        if (!result.ok || Cell(result, 0, 0) != "fourth")
+        {
+            return Fail("standalone Connection::Query() failed");
+        }
+    }
+    queryHit = true;
+    queryResult = pool.Query(standaloneSql, &queryHit);
+    if (!queryResult.ok || queryHit || Cell(queryResult, 0, 0) != "fourth")
+    {
+        return Fail("standalone Connection query was unexpectedly recorded in the pool cache");
     }
 
     bool hit = true;
@@ -492,6 +634,7 @@ int main()
         return Fail("shutdown() after cache-disabled test failed");
     }
 
+    directConnection.Close();
     fs::remove(dbPath, cleanupError);
     std::printf("dbpool cache smoke test passed\n");
     return 0;

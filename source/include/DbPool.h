@@ -62,14 +62,18 @@ namespace Sql
     ///              通用备份默认关闭；备份组件由适配组件注册（SQLite 适配组件提供 SQLite 实现），
     ///              也可通过 SetBackupComponent() 替换，核心库不依赖具体备份实现。
     ///              热点表主键行缓存默认启用：按最近修改频率选择热点表，以主键为键 LRU 缓存行；
-    ///              写入采用写穿并清除对应表缓存。只有 DbPool 的缓存读写接口参与统计、缓存与失效。
+    ///              写入采用写穿并清除对应表缓存。只有 DbPool 的缓存读写接口参与统计和行缓存；
     ///              DbPool::Query(sql) 默认先查按 SQL 文本的查询结果缓存，未命中再获取连接执行。
+    ///              由 DbPool 借出的 Connection 执行成功的 SELECT 也会写入查询结果缓存，
+    ///              执行成功的其他语句会清空缓存；独立创建的 Connection 不参与连接池缓存。
     ///              池内队列与借出记录由 mutex_ 保护；可通过 Connection::AsShared<T>() 获取子类共享指针。
     /// @warning     连接对象本身非线程安全，同一条连接同一时刻只能由一个线程使用
     /// @warning     数据库客户端驱动/运行库的生命周期必须覆盖连接池的使用期；
     ///              shutdown() 或析构关闭借出连接期间不得并发使用这些连接
     class DbPool
     {
+        friend class Connection;
+
     public:
         /// @brief 等待连接的回调类型：回调拿到 shared_ptr 后自行负责归还（ReConnection）
         using WaitCallback = std::function<void(std::shared_ptr<Connection>)>;
@@ -167,9 +171,10 @@ namespace Sql
         /// @note       查询结果缓存以 SQL 文本为键，只缓存成功的 SELECT 结果（受 maxCachedQueries 限制）；
         ///             结果集按行保存，每个行项在最后一次使用后 cacheTtlSeconds 秒过期；同一 SQL 仅在整组行均未过期时
         ///             命中，命中会刷新整组行的时间；
-        ///             缓存未启用或 SQL 不是 SELECT 时直接执行数据库。缓存 DML、QueryNoReturn、
-        ///             InvalidateCachedTable() 和 ClearCache() 会清空查询结果缓存；直接通过 Connection
-        ///             修改数据后需要手动失效。缓存未命中时通过 GetConnection() 借出连接，执行
+        ///             缓存未启用或 SQL 不是 SELECT 时直接执行数据库。由连接池借出的 Connection 成功的 SELECT
+        ///             也会写入该缓存；缓存 DML、QueryNoReturn、InvalidateCachedTable() 和 ClearCache() 会清空
+        ///             查询结果缓存，借出连接成功的写入也会清空缓存。独立创建的 Connection 不参与缓存。
+        ///             缓存未命中时通过 GetConnection() 借出连接，执行
         ///             Connection::Query(sql) 后自动归还；没有空闲连接时不会等待或重试。
         ///             本接口不复用热点表主键行缓存，也不计入修改频率
         QueryResult Query(const std::string& sql, bool* cacheHit = nullptr);
@@ -178,7 +183,7 @@ namespace Sql
         /// @param[in]  sql 完整 SQL
         /// @return     true 执行成功；false 无法获取连接或执行失败
         /// @note       内部自动借出并归还连接；没有空闲连接时不会等待。成功后清空主键行缓存和查询结果缓存
-        ///             （不改变修改频率统计和数据本身）；直接通过 Connection 修改数据后仍需手动失效
+        ///             （不改变修改频率统计和数据本身）；独立连接修改数据后仍需手动失效
         bool QueryNoReturn(const std::string& sql);
 
         /// @brief      等待获取连接
@@ -241,8 +246,9 @@ namespace Sql
         /// @return     查询结果；未命中时回源数据库，成功且只返回一行时会按热点规则写入缓存
         /// @note       缓存未启用或表不是当前热点表时，本接口只执行数据库查询。表无主键、表结构不存在、
         ///             主键字段不完整或主键值为 NULL 时返回 status=InvalidParam；连接池未初始化时返回
-        ///             status=NotConnected。只有通过本接口触发的 DML 才计入修改频率；直接通过 Connection
-        ///             执行的读写不经过缓存，外部修改后应调用 InvalidateCachedTable()
+        ///             status=NotConnected。只有通过本接口触发的 DML 才计入修改频率；借出的 Connection
+        ///             执行的读写不进入行缓存，成功的写入会清空缓存，独立连接修改数据后需调用
+        ///             InvalidateCachedTable()
         QueryResult SelectCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey,
                                     bool* cacheHit = nullptr);
 
@@ -270,7 +276,8 @@ namespace Sql
         DbResult DeleteCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey);
 
         /// @brief      清除指定表的缓存行（不重置修改频率统计）
-        /// @note       通过 Connection 直接写库、外部进程改库或执行 DDL 后应调用本接口
+        /// @note       独立创建的 Connection、外部进程直接写库或切换后端后应调用本接口；
+        ///             由本连接池借出的 Connection 成功写入时会自动清空缓存
         void InvalidateCachedTable(const std::string& table);
 
         /// @brief      清空全部缓存行和修改频率统计
@@ -308,6 +315,12 @@ namespace Sql
 
         /// @brief 热点表主键行缓存与修改频率统计的内部状态
         struct CacheState;
+
+        /// @brief 将借出连接成功执行的查询结果写入查询结果缓存或清空缓存
+        void RecordConnectionQuery(const std::string& sql, const QueryResult& result);
+
+        /// @brief 借出连接成功执行写入后清空缓存数据（保留修改频率统计）
+        void RecordConnectionWrite();
 
         /// @brief 备份线程主循环：立即备份一次，之后按间隔周期备份
         void BackupLoop(DbPoolBackupConfig config, std::string sourcePath,

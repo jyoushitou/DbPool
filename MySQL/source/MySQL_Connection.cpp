@@ -234,7 +234,7 @@ namespace Sql::MySQL
     /// @brief      执行无返回结果的语句
     /// @param[in]  sql 完整 SQL
     /// @return     true 执行成功；false 未连接或执行失败
-    bool Connection::QueryNoReturn(const std::string& sql)
+bool Connection::QueryNoReturnImpl(const std::string& sql)
     {
         if (!Connecting || !conn)
         {

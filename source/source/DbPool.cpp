@@ -669,7 +669,11 @@ namespace Sql
 
         for (const std::shared_ptr<Connection>& conn : closing)
         {
-            conn->Close();
+            if (conn)
+            {
+                conn->ownerPool_ = nullptr;
+                conn->Close();
+            }
         }
     }
 
@@ -742,6 +746,7 @@ namespace Sql
                 return DbPoolResult::Failed;
             }
 
+            conn->ownerPool_ = this;
             created.push_back(std::move(conn));
         }
 
@@ -792,6 +797,7 @@ namespace Sql
             std::shared_ptr<Connection> conn = connectionCreator_(true, connectionConfig_);
             if (conn)
             {
+                conn->ownerPool_ = this;
                 leasedConnections_.insert_or_assign(conn.get(), std::weak_ptr<Connection>(conn));
                 return conn;
             }
@@ -892,6 +898,7 @@ namespace Sql
                     Utils::Out::Release::outErr("归还的连接重连失败");
                     return DbPoolResult::Failed;
                 }
+                replacement->ownerPool_ = this;
                 leasedConnections_.insert_or_assign(replacement.get(), std::weak_ptr<Connection>(replacement));
                 conn = std::move(replacement);
                 result = DbPoolResult::Rebuilt;
@@ -935,6 +942,29 @@ namespace Sql
         return result;
     }
 
+    /// @brief 记录借出连接成功执行的查询：SELECT 写入查询结果缓存，其他语句清空缓存
+    void DbPool::RecordConnectionQuery(const std::string& sql, const QueryResult& result)
+    {
+        if (!result.ok)
+        {
+            return;
+        }
+        if (IsSelectStatement(sql))
+        {
+            cacheState_->PutQuery(sql, result);
+        }
+        else
+        {
+            cacheState_->InvalidateAllData();
+        }
+    }
+
+    /// @brief 借出连接成功执行写入后清空缓存数据（保留修改频率统计）
+    void DbPool::RecordConnectionWrite()
+    {
+        cacheState_->InvalidateAllData();
+    }
+
     /// @brief 先查 SQL 查询结果缓存，未命中再自动借出连接执行查询
     QueryResult DbPool::Query(const std::string& sql, bool* cacheHit)
     {
@@ -962,12 +992,7 @@ namespace Sql
             return MakeQueryError(QueryStatus::NotConnected, "无法获取连接：连接池未初始化、已关闭或没有空闲连接");
         }
         ConnectionLease lease(*this, std::move(connection));
-        QueryResult result = lease->Query(sql);
-        if (result.ok && cacheable)
-        {
-            cacheState_->PutQuery(sql, result);
-        }
-        return result;
+        return lease->Query(sql);
     }
 
     /// @brief 自动借出连接并执行不返回结果集的 SQL；成功后清空已缓存的数据
@@ -979,12 +1004,7 @@ namespace Sql
             return false;
         }
         ConnectionLease lease(*this, std::move(connection));
-        const bool result = lease->QueryNoReturn(sql);
-        if (result)
-        {
-            cacheState_->InvalidateAllData();
-        }
-        return result;
+        return lease->QueryNoReturn(sql);
     }
 
     /// @brief 有空闲连接时立即交付，否则将回调放入等待队列
@@ -1080,6 +1100,7 @@ namespace Sql
         {
             if (conn)
             {
+                conn->ownerPool_ = nullptr;
                 conn->Close();
             }
         }

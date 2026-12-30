@@ -48,12 +48,12 @@ namespace
             connection_.Close();
         }
 
-        bool QueryNoReturn(const std::string& sql) override
+    protected:
+        bool QueryNoReturnImpl(const std::string& sql) override
         {
             return connection_.QueryNoReturn(sql);
         }
 
-    protected:
         bool QuoteValue(const Sql::DbValue& value, std::string& out) const override
         {
             if (!value.has_value())

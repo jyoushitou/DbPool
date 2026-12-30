@@ -228,7 +228,7 @@ namespace Sql::SQLite
         return true;
     }
 
-    bool Connection::QueryNoReturn(const std::string& sql)
+bool Connection::QueryNoReturnImpl(const std::string& sql)
     {
         if (db == nullptr || !Connecting)
         {

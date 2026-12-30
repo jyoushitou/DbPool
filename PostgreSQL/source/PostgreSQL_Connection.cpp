@@ -242,7 +242,7 @@ namespace Sql::PostgreSQL
         return ok;
     }
 
-    bool Connection::QueryNoReturn(const std::string& sql)
+bool Connection::QueryNoReturnImpl(const std::string& sql)
     {
         if (conn == nullptr || !Connecting)
         {

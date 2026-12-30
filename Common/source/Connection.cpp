@@ -6,6 +6,7 @@
 
 #include "Connection.h"
 
+#include "DbPool.h"
 #include "Utils.h"
 
 #include <charconv>
@@ -1068,7 +1069,29 @@ namespace Sql
             return result;
         }
 
-        return QueryImpl(sql);
+        return QueryWithReport(sql);
+    }
+
+    /// @brief 执行后端查询，成功时按语句类型上报所属连接池
+    QueryResult Connection::QueryWithReport(const std::string& sql)
+    {
+        QueryResult result = QueryImpl(sql);
+        if (result.ok && ownerPool_ != nullptr)
+        {
+            ownerPool_->RecordConnectionQuery(sql, result);
+        }
+        return result;
+    }
+
+    /// @brief 执行无结果集 SQL，成功后通知所属连接池清空缓存
+    bool Connection::QueryNoReturn(const std::string& sql)
+    {
+        const bool result = QueryNoReturnImpl(sql);
+        if (result && ownerPool_ != nullptr)
+        {
+            ownerPool_->RecordConnectionWrite();
+        }
+        return result;
     }
 
     QueryResult Connection::Select(const std::string& columns, const std::string& tables, const QueryPage& page)
@@ -1083,7 +1106,7 @@ namespace Sql
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + tables + pagination + ";");
+        return QueryWithReport("select " + columns + " from " + tables + pagination + ";");
     }
 
     QueryResult Connection::Select(const std::vector<std::string>& columns, const std::string& table,
@@ -1132,7 +1155,7 @@ namespace Sql
         {
             return result;
         }
-        return QueryImpl("select " + columnList + " from " + table + pagination + ";");
+        return QueryWithReport("select " + columnList + " from " + table + pagination + ";");
     }
 
     QueryResult Connection::SelectSafe(const std::string& columns, const std::string& table, const QueryPage& page)
@@ -1150,7 +1173,7 @@ namespace Sql
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + table + pagination + ";");
+        return QueryWithReport("select " + columns + " from " + table + pagination + ";");
     }
 
     QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
@@ -1166,7 +1189,7 @@ namespace Sql
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + tables + " where " + where + pagination + ";");
+        return QueryWithReport("select " + columns + " from " + tables + " where " + where + pagination + ";");
     }
 
     QueryResult Connection::SelectWhere(const std::string& columns, const std::string& tables,
@@ -1195,7 +1218,7 @@ namespace Sql
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + tables + " where " + where + pagination + ";");
+        return QueryWithReport("select " + columns + " from " + tables + " where " + where + pagination + ";");
     }
 
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
@@ -1211,8 +1234,8 @@ namespace Sql
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + tables + " where " + where + " like " + value +
-                         pagination + ";");
+        return QueryWithReport("select " + columns + " from " + tables + " where " + where + " like " + value +
+                               pagination + ";");
     }
 
     QueryResult Connection::SelectLike(const std::string& columns, const std::string& tables,
@@ -1247,7 +1270,7 @@ namespace Sql
         {
             return result;
         }
-        return QueryImpl("select " + columns + " from " + tables + " where " + where + pagination + ";");
+        return QueryWithReport("select " + columns + " from " + tables + " where " + where + pagination + ";");
     }
 
     void Connection::SetRawQueryEnabled(bool enabled) noexcept

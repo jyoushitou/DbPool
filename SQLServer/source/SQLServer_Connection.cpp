@@ -345,7 +345,7 @@ namespace Sql::SQLServer
         return ok;
     }
 
-    bool Connection::QueryNoReturn(const std::string& sql)
+bool Connection::QueryNoReturnImpl(const std::string& sql)
     {
         if (!Connecting || dbc == SQL_NULL_HDBC)
         {
