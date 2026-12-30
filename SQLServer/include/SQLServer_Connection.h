@@ -65,6 +65,11 @@ namespace Sql::SQLServer
         /// @return     true 成功；false 失败（内部已释放 ODBC 句柄并记录诊断信息）
         bool Connect(const Config& config);
 
+        /// @brief      向 DbPool 注册 SQL Server 备份组件与快照驱动
+        /// @note       适配组件加载时自动调用，DbPool::init<Connection>() 也会确保注册；
+        ///             业务层通常无需直接调用
+        static void RegisterBackupComponent();
+
         /// @brief      检查连接是否可用（执行 SELECT 1）
         bool Ping() override;
 

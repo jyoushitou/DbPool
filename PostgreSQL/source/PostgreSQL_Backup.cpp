@@ -9,6 +9,7 @@
 #include "DbPool.h"
 #include "DbPoolProcess.h"
 #include "PostgreSQL_Connection.h"
+#include "PostgreSQL_Snapshot.h"
 
 #include <filesystem>
 #include <memory>
@@ -162,6 +163,7 @@ namespace Sql::PostgreSQL
     /// @brief 向 DbPool 注册 PostgreSQL 备份组件
     void Connection::RegisterBackupComponent()
     {
+        DbPool::Instance().RegisterSnapshotDriver(CreateSnapshotDriver());
         DbPool::Instance().SetBackupComponent(std::make_shared<PostgreSQLBackupComponent>());
     }
 

@@ -40,6 +40,127 @@ namespace Sql::SQLServer
         }
 #endif
 
+        /// @brief 将 UTF-8 转换为 ODBC UTF-16 宽字符并追加结束符
+        bool Utf8ToOdbcWide(const std::string& input, std::vector<SQLWCHAR>& output)
+        {
+            static_assert(sizeof(SQLWCHAR) == 2, "ODBC SQLWCHAR must be 16-bit");
+            output.clear();
+            const auto append = [&output](std::uint16_t unit)
+            { output.push_back(static_cast<SQLWCHAR>(unit)); };
+            std::size_t i = 0;
+            while (i < input.size())
+            {
+                const unsigned char first = static_cast<unsigned char>(input[i]);
+                std::uint32_t codePoint = 0;
+                std::size_t extra = 0;
+                if (first < 0x80)
+                {
+                    codePoint = first;
+                }
+                else if (first >= 0xC2 && first <= 0xDF)
+                {
+                    codePoint = first & 0x1F;
+                    extra = 1;
+                }
+                else if (first >= 0xE0 && first <= 0xEF)
+                {
+                    codePoint = first & 0x0F;
+                    extra = 2;
+                }
+                else if (first >= 0xF0 && first <= 0xF4)
+                {
+                    codePoint = first & 0x07;
+                    extra = 3;
+                }
+                else
+                {
+                    return false;
+                }
+                if (i + extra >= input.size())
+                {
+                    return false;
+                }
+                for (std::size_t j = 1; j <= extra; ++j)
+                {
+                    const unsigned char next = static_cast<unsigned char>(input[i + j]);
+                    if ((next & 0xC0) != 0x80)
+                    {
+                        return false;
+                    }
+                    codePoint = (codePoint << 6) | (next & 0x3F);
+                }
+                if ((extra == 2 && codePoint < 0x800) || (extra == 3 && codePoint < 0x10000) ||
+                    (codePoint >= 0xD800 && codePoint <= 0xDFFF) || codePoint > 0x10FFFF)
+                {
+                    return false;
+                }
+                if (codePoint <= 0xFFFF)
+                {
+                    append(static_cast<std::uint16_t>(codePoint));
+                }
+                else
+                {
+                    codePoint -= 0x10000;
+                    append(static_cast<std::uint16_t>(0xD800 + (codePoint >> 10)));
+                    append(static_cast<std::uint16_t>(0xDC00 + (codePoint & 0x3FF)));
+                }
+                i += extra + 1;
+            }
+            append(0);
+            return true;
+        }
+
+        /// @brief 将 ODBC UTF-16 宽字符转换为 UTF-8；units 为不含结束符的字符数
+        bool OdbcWideToUtf8(const SQLWCHAR* input, std::size_t units, std::string& output)
+        {
+            output.clear();
+            std::size_t i = 0;
+            while (i < units)
+            {
+                std::uint32_t codePoint = static_cast<std::uint16_t>(input[i++]);
+                if (codePoint >= 0xD800 && codePoint <= 0xDBFF)
+                {
+                    if (i >= units)
+                    {
+                        return false;
+                    }
+                    const std::uint32_t low = static_cast<std::uint16_t>(input[i++]);
+                    if (low < 0xDC00 || low > 0xDFFF)
+                    {
+                        return false;
+                    }
+                    codePoint = 0x10000 + ((codePoint - 0xD800) << 10) + (low - 0xDC00);
+                }
+                else if (codePoint >= 0xDC00 && codePoint <= 0xDFFF)
+                {
+                    return false;
+                }
+                if (codePoint < 0x80)
+                {
+                    output.push_back(static_cast<char>(codePoint));
+                }
+                else if (codePoint < 0x800)
+                {
+                    output.push_back(static_cast<char>(0xC0 | (codePoint >> 6)));
+                    output.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+                }
+                else if (codePoint < 0x10000)
+                {
+                    output.push_back(static_cast<char>(0xE0 | (codePoint >> 12)));
+                    output.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
+                    output.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+                }
+                else
+                {
+                    output.push_back(static_cast<char>(0xF0 | (codePoint >> 18)));
+                    output.push_back(static_cast<char>(0x80 | ((codePoint >> 12) & 0x3F)));
+                    output.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
+                    output.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+                }
+            }
+            return true;
+        }
+
         /// @brief 读取 ODBC 诊断记录，合并成一条错误文本
         std::string DiagText(SQLSMALLINT handleType, SQLHANDLE handle)
         {
@@ -361,7 +482,14 @@ bool Connection::QueryNoReturnImpl(const std::string& sql)
             return false;
         }
 
-        rc = SQLExecDirect(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(sql.c_str())), SQL_NTS);
+        std::vector<SQLWCHAR> wideSql;
+        if (!Utf8ToOdbcWide(sql, wideSql))
+        {
+            Utils::Out::Release::outErr("SQL Server 执行失败：SQL 不是有效的 UTF-8");
+            SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+            return false;
+        }
+        rc = SQLExecDirectW(stmt, wideSql.data(), SQL_NTS);
         if (!SQL_SUCCEEDED(rc))
         {
             Utils::Out::Release::outErr("SQL Server 执行失败：" + DiagText(SQL_HANDLE_STMT, stmt));
@@ -421,7 +549,16 @@ bool Connection::QueryNoReturnImpl(const std::string& sql)
             return result;
         }
 
-        rc = SQLExecDirect(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(sql.c_str())), SQL_NTS);
+        std::vector<SQLWCHAR> wideSql;
+        if (!Utf8ToOdbcWide(sql, wideSql))
+        {
+            result.status = QueryStatus::InvalidParam;
+            result.error = "SQL 不是有效的 UTF-8";
+            Utils::Out::Release::outErr("SQL Server 查询失败：" + result.error);
+            SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+            return result;
+        }
+        rc = SQLExecDirectW(stmt, wideSql.data(), SQL_NTS);
         if (!SQL_SUCCEEDED(rc))
         {
             result.status = QueryStatus::Failed;
@@ -457,15 +594,16 @@ bool Connection::QueryNoReturnImpl(const std::string& sql)
         result.data.table.constraints.reserve(static_cast<size_t>(columnCount));
         for (SQLSMALLINT i = 1; i <= columnCount; ++i)
         {
-            SQLCHAR name[512] = {};
+            SQLWCHAR name[512] = {};
             SQLSMALLINT nameLength = 0;
             SQLSMALLINT dataType = 0;
             SQLSMALLINT decimalDigits = 0;
             SQLSMALLINT nullable = 0;
             SQLULEN columnSize = 0;
 
-            rc = SQLDescribeCol(stmt, static_cast<SQLUSMALLINT>(i), name, static_cast<SQLSMALLINT>(sizeof(name)),
-                                &nameLength, &dataType, &columnSize, &decimalDigits, &nullable);
+            rc = SQLDescribeColW(stmt, static_cast<SQLUSMALLINT>(i), name,
+                                 static_cast<SQLSMALLINT>(sizeof(name) / sizeof(SQLWCHAR)), &nameLength,
+                                 &dataType, &columnSize, &decimalDigits, &nullable);
             if (!SQL_SUCCEEDED(rc))
             {
                 result.status = QueryStatus::Failed;
@@ -475,7 +613,16 @@ bool Connection::QueryNoReturnImpl(const std::string& sql)
                 return result;
             }
 
-            result.data.table.columns.emplace_back(reinterpret_cast<const char*>(name));
+            std::string columnName;
+            if (!OdbcWideToUtf8(name, nameLength > 0 ? static_cast<std::size_t>(nameLength) : 0, columnName))
+            {
+                result.status = QueryStatus::Failed;
+                result.error = "列名不是有效的 UTF-16";
+                Utils::Out::Release::outErr("SQL Server 获取列名失败：" + result.error);
+                SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+                return result;
+            }
+            result.data.table.columns.emplace_back(std::move(columnName));
             result.data.table.formats.emplace_back(SqlServerTypeName(dataType));
 
             QueryColumnConstraint constraint;
@@ -508,12 +655,12 @@ bool Connection::QueryNoReturnImpl(const std::string& sql)
             {
                 bool isNull = false;
                 std::string value;
-                SQLCHAR buffer[4096] = {};
+                SQLWCHAR buffer[4096] = {};
 
                 while (true)
                 {
                     SQLLEN indicator = 0;
-                    rc = SQLGetData(stmt, static_cast<SQLUSMALLINT>(i), SQL_C_CHAR, buffer,
+                    rc = SQLGetData(stmt, static_cast<SQLUSMALLINT>(i), SQL_C_WCHAR, buffer,
                                     static_cast<SQLLEN>(sizeof(buffer)), &indicator);
 
                     if (rc == SQL_NO_DATA)
@@ -534,7 +681,29 @@ bool Connection::QueryNoReturnImpl(const std::string& sql)
                         return result;
                     }
 
-                    value.append(reinterpret_cast<const char*>(buffer));
+                    const std::size_t maxUnits = (sizeof(buffer) / sizeof(SQLWCHAR)) - 1;
+                    std::size_t units = 0;
+                    if (rc == SQL_SUCCESS)
+                    {
+                        while (units < maxUnits && buffer[units] != 0)
+                        {
+                            ++units;
+                        }
+                    }
+                    else
+                    {
+                        units = maxUnits;
+                    }
+                    std::string chunk;
+                    if (!OdbcWideToUtf8(buffer, units, chunk))
+                    {
+                        result.status = QueryStatus::Failed;
+                        result.error = "字段值不是有效的 UTF-16";
+                        Utils::Out::Release::outErr("SQL Server 获取字段值失败：" + result.error);
+                        SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+                        return result;
+                    }
+                    value += chunk;
 
                     if (rc == SQL_SUCCESS)
                     {

@@ -23,6 +23,7 @@
 
 #include "Connection.h"
 #include "DbPoolConfig.h"
+#include "DbPoolSnapshot.h"
 
 namespace Sql
 {
@@ -60,7 +61,7 @@ namespace Sql
     ///              空闲连接由池以 shared_ptr 强持有；借出期间池只保存 weak_ptr，连接由调用方通过 shared_ptr 持有。
     ///              后台监控线程按 idleTimeoutSeconds 回收临时空闲连接，并清理已失效的借出记录。
     ///              通用备份默认关闭；备份组件由适配组件注册（SQLite 使用在线备份 API，MySQL 使用 mysqldump，
-    ///              PostgreSQL 使用 pg_dump），
+    ///              PostgreSQL 使用 pg_dump，SQL Server 生成 T-SQL 脚本），支持文件备份、独立数据库快照或两者同时；
     ///              也可通过 SetBackupComponent() 替换，核心库不依赖具体备份实现。
     ///              统一缓存默认启用：以 SQL 文本为键保存成功的 SELECT 结果，结果集按行保存并共享容量、LRU 与 TTL；
     ///              SelectCachedRow 会生成主键条件 SELECT，仅在表为当前热点表时使用该缓存；DbPool::Query 和
@@ -216,6 +217,28 @@ namespace Sql
         /// @note       适配组件加载时通常已自动注册；可在 init 之后调用本接口替换为自定义组件。
         ///             替换不会中断正在执行的备份任务，新组件在下一次 StartBackup() 时生效
         void SetBackupComponent(std::shared_ptr<DbPoolBackupBase> component);
+
+        /// @brief      注册（或按驱动名称替换）数据库快照驱动
+        /// @param[in]  driver 快照驱动；空指针会被忽略
+        /// @note       驱动名称由 driver->Name() 提供，不区分大小写；同名驱动被新实例替换。
+        ///             适配组件加载时通常已自动注册；也可通过本接口注入自定义驱动。
+        ///             替换不会中断同一时刻正在执行的备份任务，新驱动在下一次查找时生效。
+        void RegisterSnapshotDriver(std::shared_ptr<Detail::DbPoolSnapshotDriver> driver);
+
+        /// @brief      按名称查找数据库快照驱动
+        /// @param[in]  name 适配器名称，不区分大小写（sqlite / mysql / postgresql / sqlserver）
+        /// @return     找到时返回驱动共享指针；未注册时返回空
+        std::shared_ptr<Detail::DbPoolSnapshotDriver> GetSnapshotDriver(const std::string& name) const;
+
+        /// @brief      移除数据库快照驱动
+        /// @param[in]  name 适配器名称，不区分大小写
+        /// @return     true 已移除；false 未注册该驱动
+        /// @note       已持有该驱动共享指针的进行中备份仍可继续使用，后续备份不再找到它
+        bool RemoveSnapshotDriver(const std::string& name);
+
+        /// @brief      列出当前已注册的数据库快照驱动名称
+        /// @return     去重后按字母排序的小写适配器名称
+        std::vector<std::string> GetSnapshotDriverNames() const;
 
         /// @brief      启动备份任务
         /// @param[in]  config 备份配置；intervalSeconds 必须大于 0

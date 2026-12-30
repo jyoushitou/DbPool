@@ -9,6 +9,7 @@
 #include "DbPool.h"
 #include "DbPoolProcess.h"
 #include "MySQL_Connection.h"
+#include "MySQL_Snapshot.h"
 
 #include <filesystem>
 #include <memory>
@@ -154,6 +155,7 @@ namespace Sql::MySQL
     /// @brief 向 DbPool 注册 MySQL 备份组件
     void Connection::RegisterBackupComponent()
     {
+        DbPool::Instance().RegisterSnapshotDriver(CreateSnapshotDriver());
         DbPool::Instance().SetBackupComponent(std::make_shared<MySQLBackupComponent>());
     }
 

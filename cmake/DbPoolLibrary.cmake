@@ -146,6 +146,7 @@ set(DBPOOL_CORE_PUBLIC_HEADERS
     "${DBPOOL_SOURCE_ROOT}/Common/include/Common.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/Connection.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolBackup.h"
+    "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolSnapshot.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolCache.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolConfig.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/QueryResult.h"
@@ -156,6 +157,7 @@ add_library(dbpool_core ${_dbpool_library_type}
     "${DBPOOL_SOURCE_ROOT}/Common/source/Connection.cpp"
     "${DBPOOL_SOURCE_ROOT}/Common/source/DbPoolBackupBase.cpp"
     "${DBPOOL_SOURCE_ROOT}/Common/source/DbPoolProcess.cpp"
+    "${DBPOOL_SOURCE_ROOT}/Common/source/DbPoolSnapshot.cpp"
     "${DBPOOL_SOURCE_ROOT}/source/include/DbPoolProcess.h"
     "${DBPOOL_SOURCE_ROOT}/source/source/DbPool.cpp"
     ${DBPOOL_CORE_PUBLIC_HEADERS})
@@ -210,6 +212,8 @@ if(DBPOOL_HAS_MYSQL)
     add_library(dbpool_mysql ${_dbpool_library_type}
     "${DBPOOL_SOURCE_ROOT}/MySQL/source/MySQL_Connection.cpp"
     "${DBPOOL_SOURCE_ROOT}/MySQL/source/MySQL_Backup.cpp"
+    "${DBPOOL_SOURCE_ROOT}/MySQL/source/MySQL_Snapshot.cpp"
+    "${DBPOOL_SOURCE_ROOT}/MySQL/source/MySQL_Snapshot.h"
     ${DBPOOL_MYSQL_PUBLIC_HEADERS})
     dbpool_configure_target(dbpool_mysql dbpool_mysql mysql)
     target_include_directories(dbpool_mysql
@@ -249,6 +253,8 @@ if(DBPOOL_HAS_SQLITE)
     add_library(dbpool_sqlite ${_dbpool_library_type}
         "${DBPOOL_SOURCE_ROOT}/SQLite/source/SQLite_Connection.cpp"
         "${DBPOOL_SOURCE_ROOT}/SQLite/source/SQLite_Backup.cpp"
+        "${DBPOOL_SOURCE_ROOT}/SQLite/source/SQLite_Snapshot.cpp"
+        "${DBPOOL_SOURCE_ROOT}/SQLite/source/SQLite_Snapshot.h"
         ${DBPOOL_SQLITE_PUBLIC_HEADERS})
     dbpool_configure_target(dbpool_sqlite dbpool_sqlite sqlite)
     target_include_directories(dbpool_sqlite
@@ -281,6 +287,8 @@ if(DBPOOL_HAS_POSTGRESQL)
     add_library(dbpool_postgresql ${_dbpool_library_type}
         "${DBPOOL_SOURCE_ROOT}/PostgreSQL/source/PostgreSQL_Connection.cpp"
         "${DBPOOL_SOURCE_ROOT}/PostgreSQL/source/PostgreSQL_Backup.cpp"
+        "${DBPOOL_SOURCE_ROOT}/PostgreSQL/source/PostgreSQL_Snapshot.cpp"
+        "${DBPOOL_SOURCE_ROOT}/PostgreSQL/source/PostgreSQL_Snapshot.h"
         ${DBPOOL_POSTGRESQL_PUBLIC_HEADERS})
     dbpool_configure_target(dbpool_postgresql dbpool_postgresql postgresql)
     target_include_directories(dbpool_postgresql
@@ -312,6 +320,9 @@ if(DBPOOL_HAS_SQLSERVER)
     file(GLOB DBPOOL_SQLSERVER_PUBLIC_HEADERS CONFIGURE_DEPENDS "${DBPOOL_SOURCE_ROOT}/SQLServer/include/*.h")
     add_library(dbpool_sqlserver ${_dbpool_library_type}
         "${DBPOOL_SOURCE_ROOT}/SQLServer/source/SQLServer_Connection.cpp"
+        "${DBPOOL_SOURCE_ROOT}/SQLServer/source/SQLServer_Backup.cpp"
+        "${DBPOOL_SOURCE_ROOT}/SQLServer/source/SQLServer_Snapshot.cpp"
+        "${DBPOOL_SOURCE_ROOT}/SQLServer/source/SQLServer_Snapshot.h"
         ${DBPOOL_SQLSERVER_PUBLIC_HEADERS})
     dbpool_configure_target(dbpool_sqlserver dbpool_sqlserver sqlserver)
     target_include_directories(dbpool_sqlserver

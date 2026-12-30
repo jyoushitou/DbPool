@@ -6,6 +6,8 @@
 
 #include "DbPoolBackup.h"
 
+#include "DbPoolSnapshot.h"
+
 #include <algorithm>
 #include <exception>
 #include <filesystem>
@@ -174,9 +176,9 @@ namespace Sql
         return label;
     }
 
-    /// @brief 执行通用文件备份流程，并由派生类完成实际文件写入
-    bool DbPoolBackupBase::Backup(const DbPoolBackupSource& source, const DbPoolBackupConfig& config,
-                                  std::string& output, std::string& error)
+    /// @brief 执行文件备份流程，并由派生类完成实际文件写入
+    bool DbPoolBackupBase::BackupFile(const DbPoolBackupSource& source, const DbPoolBackupConfig& config,
+                                      std::string& output, std::string& error)
     {
         output.clear();
         error.clear();
@@ -272,6 +274,123 @@ namespace Sql
 
         RemoveOldBackups(directory, sourceFs, config.maxBackups);
         output = destinationPath;
+        return true;
+    }
+
+    /// @brief 使用通用快照引擎执行数据库快照
+    bool DbPoolBackupBase::BackupToDatabase(const DbPoolBackupSource& source, const DbPoolBackupConfig& config,
+                                           std::string& output, std::vector<std::string>& warnings,
+                                           std::string& error)
+    {
+        return Detail::RunDatabaseSnapshot(Name(), source, config, output, warnings, error);
+    }
+
+    /// @brief 执行配置选择的文件备份、数据库快照或两者
+    bool DbPoolBackupBase::Backup(const DbPoolBackupSource& source, const DbPoolBackupConfig& config,
+                                  DbPoolBackupReport& report, std::string& error)
+    {
+        report = DbPoolBackupReport{};
+        error.clear();
+
+        const bool backupFile = config.mode == DbPoolBackupMode::FileOnly || config.mode == DbPoolBackupMode::Both;
+        const bool backupDatabase =
+            config.mode == DbPoolBackupMode::DatabaseOnly || config.mode == DbPoolBackupMode::Both;
+        if (!backupFile && !backupDatabase)
+        {
+            error = "备份形式无效";
+            return false;
+        }
+
+        std::string fileError;
+        std::string databaseError;
+        bool fileAttempted = false;
+        bool databaseAttempted = false;
+        bool fileSucceeded = true;
+        bool databaseSucceeded = true;
+        if (backupFile)
+        {
+            fileAttempted = true;
+            if (!BackupFile(source, config, report.fileOutput, fileError))
+            {
+                fileSucceeded = false;
+                report.fileOutput.clear();
+                if (fileError.empty())
+                {
+                    fileError = "文件备份失败";
+                }
+            }
+            else
+            {
+                fileError.clear();
+            }
+        }
+        if (backupDatabase)
+        {
+            databaseAttempted = true;
+            try
+            {
+                if (!BackupToDatabase(source, config, report.databaseOutput, report.warnings, databaseError))
+                {
+                    databaseSucceeded = false;
+                    report.databaseOutput.clear();
+                    if (databaseError.empty())
+                    {
+                        databaseError = "数据库快照备份失败";
+                    }
+                }
+                else
+                {
+                    databaseError.clear();
+                }
+            }
+            catch (const std::exception& ex)
+            {
+                databaseSucceeded = false;
+                report.databaseOutput.clear();
+                databaseError = ex.what();
+            }
+            catch (...)
+            {
+                databaseSucceeded = false;
+                report.databaseOutput.clear();
+                databaseError = "数据库快照备份过程中发生未知异常";
+            }
+        }
+
+        const bool fileFailed = fileAttempted && !fileSucceeded;
+        const bool databaseFailed = databaseAttempted && !databaseSucceeded;
+        if (!fileFailed && !databaseFailed)
+        {
+            return true;
+        }
+
+        if (fileFailed && databaseFailed)
+        {
+            error = "文件备份失败：" + fileError + "；数据库快照备份失败：" + databaseError;
+        }
+        else if (fileFailed)
+        {
+            error = config.mode == DbPoolBackupMode::Both ? "文件备份失败：" + fileError : fileError;
+        }
+        else
+        {
+            error = config.mode == DbPoolBackupMode::Both ? "数据库快照备份失败：" + databaseError : databaseError;
+        }
+        return false;
+    }
+
+    /// @brief 兼容旧调用方的主输出接口；失败时不返回部分成功输出
+    bool DbPoolBackupBase::Backup(const DbPoolBackupSource& source, const DbPoolBackupConfig& config,
+                                  std::string& output, std::string& error)
+    {
+        DbPoolBackupReport report;
+        const bool succeeded = Backup(source, config, report, error);
+        if (!succeeded)
+        {
+            output.clear();
+            return false;
+        }
+        output = !report.fileOutput.empty() ? report.fileOutput : report.databaseOutput;
         return true;
     }
 } // namespace Sql

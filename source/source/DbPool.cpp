@@ -1672,6 +1672,28 @@ namespace Sql
             Utils::Out::Release::outErr("备份配置非法：备份间隔必须大于 0");
             return DbPoolResult::InvalidParam;
         }
+        const int modeValue = static_cast<int>(config.mode);
+        if (modeValue < static_cast<int>(DbPoolBackupMode::FileOnly) ||
+            modeValue > static_cast<int>(DbPoolBackupMode::Both))
+        {
+            Utils::Out::Release::outErr("备份配置非法：备份形式无效");
+            return DbPoolResult::InvalidParam;
+        }
+        const bool databaseMode =
+            config.mode == DbPoolBackupMode::DatabaseOnly || config.mode == DbPoolBackupMode::Both;
+        if (databaseMode)
+        {
+            if (config.targetDatabaseType.empty())
+            {
+                Utils::Out::Release::outErr("备份配置非法：数据库快照必须指定目标数据库类型");
+                return DbPoolResult::InvalidParam;
+            }
+            if (!config.targetConnectionConfig.has_value())
+            {
+                Utils::Out::Release::outErr("备份配置非法：数据库快照必须提供目标数据库连接配置");
+                return DbPoolResult::InvalidParam;
+            }
+        }
 
         std::string componentName;
         try
@@ -1820,12 +1842,12 @@ namespace Sql
                 }
             }
 
-            std::string backupFile;
+            DbPoolBackupReport report;
             std::string error;
             bool succeeded = false;
             try
             {
-                succeeded = component->Backup(source, config, backupFile, error);
+                succeeded = component->Backup(source, config, report, error);
             }
             catch (const std::exception& ex)
             {
@@ -1841,14 +1863,46 @@ namespace Sql
                 std::lock_guard<std::mutex> lock(backupMutex_);
                 backupStatus_.lastSucceeded = succeeded;
                 backupStatus_.lastError = succeeded ? std::string() : failure;
-                if (succeeded)
+                backupStatus_.lastFileOutput = report.fileOutput;
+                backupStatus_.lastDatabaseOutput = report.databaseOutput;
+                backupStatus_.lastWarnings = report.warnings;
+                if (!report.fileOutput.empty())
                 {
-                    backupStatus_.lastBackupOutput = backupFile;
+                    backupStatus_.lastBackupOutput = report.fileOutput;
                 }
+                else if (!report.databaseOutput.empty())
+                {
+                    backupStatus_.lastBackupOutput = report.databaseOutput;
+                }
+                else
+                {
+                    backupStatus_.lastBackupOutput.clear();
+                }
+            }
+            for (const std::string& warning : report.warnings)
+            {
+                Utils::Out::Release::outWarn(componentName + " 备份告警：" + warning);
             }
             if (succeeded)
             {
-                Utils::Out::Release::outMsg(componentName + " 备份成功：" + backupFile);
+                std::string outputs;
+                if (!report.fileOutput.empty())
+                {
+                    outputs = "文件=" + report.fileOutput;
+                }
+                if (!report.databaseOutput.empty())
+                {
+                    if (!outputs.empty())
+                    {
+                        outputs += "；";
+                    }
+                    outputs += "数据库=" + report.databaseOutput;
+                }
+                if (outputs.empty())
+                {
+                    outputs = "无输出";
+                }
+                Utils::Out::Release::outMsg(componentName + " 备份成功：" + outputs);
             }
             else
             {

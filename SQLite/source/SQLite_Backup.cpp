@@ -7,6 +7,7 @@
 #include "DbPool.h"
 #include "SQLite_Backup.h"
 #include "SQLite_Connection.h"
+#include "SQLite_Snapshot.h"
 
 #include <chrono>
 #include <memory>
@@ -138,6 +139,11 @@ namespace Sql::SQLite
         }
         source.type = DbPoolBackupSourceType::File;
         source.identifier = std::move(sourcePath);
+        const Config* config = std::any_cast<Config>(&connectionConfig);
+        if (config != nullptr)
+        {
+            source.connectionConfig = *config;
+        }
         return true;
     }
 
@@ -156,6 +162,7 @@ namespace Sql::SQLite
     /// @brief 向 DbPool 注册 SQLite 备份组件
     void Connection::RegisterBackupComponent()
     {
+        DbPool::Instance().RegisterSnapshotDriver(CreateSnapshotDriver());
         DbPool::Instance().SetBackupComponent(std::make_shared<SQLiteBackupComponent>());
     }
 
