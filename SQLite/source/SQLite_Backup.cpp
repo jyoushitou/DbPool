@@ -5,7 +5,7 @@
 /// @copyright   Copyright (c) 2026
 
 #include "DbPool.h"
-#include "DbPoolBackup.h"
+#include "SQLite_Backup.h"
 #include "SQLite_Connection.h"
 
 #include <chrono>
@@ -121,25 +121,24 @@ namespace Sql::SQLite
         }
     } // namespace
 
-    /// @brief SQLite 备份组件实现：复用文件备份基类，只处理 SQLite 路径解析和在线备份
-    class SQLiteBackupComponent final : public DbPoolBackupBase
+    /// @brief 构造 SQLite 备份组件
+    SQLiteBackupComponent::SQLiteBackupComponent() : DbPoolBackupBase("sqlite")
     {
-    public:
-        SQLiteBackupComponent() : DbPoolBackupBase("sqlite")
-        {
-        }
+    }
 
-        bool ResolveSource(const std::any& connectionConfig, std::string& source, std::string& error) override
-        {
-            return ResolveSourcePath(connectionConfig, source, error);
-        }
+    /// @brief 解析 SQLite 文件数据库路径
+    bool SQLiteBackupComponent::ResolveSource(const std::any& connectionConfig, std::string& source,
+                                              std::string& error)
+    {
+        return ResolveSourcePath(connectionConfig, source, error);
+    }
 
-    protected:
-        bool BackupToFile(const std::string& source, const std::string& destination, std::string& error) override
-        {
-            return CopyDatabase(source, destination, error);
-        }
-    };
+    /// @brief 执行 SQLite 在线备份
+    bool SQLiteBackupComponent::BackupToFile(const std::string& source, const std::string& destination,
+                                             std::string& error)
+    {
+        return CopyDatabase(source, destination, error);
+    }
 
     /// @brief 向 DbPool 注册 SQLite 备份组件
     void Connection::RegisterBackupComponent()

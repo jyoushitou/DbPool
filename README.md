@@ -89,7 +89,7 @@ DbPool/
 │   ├── include/                       # MySQL_Connection.h
 │   └── source/                        # MySQL_Connection.cpp
 ├── SQLite/                            # ★ SQLite 单连接与备份组件实现
-│   ├── include/                       # SQLite_Connection.h
+│   ├── include/                       # SQLite_Connection.h / SQLite_Backup.h
 │   └── source/                        # SQLite_Connection.cpp / SQLite_Backup.cpp
 ├── PostgreSQL/                        # ★ PostgreSQL 单连接
 │   ├── include/                       # PostgreSQL_Connection.h
@@ -703,7 +703,8 @@ pool.StartBackup(poolConfig.backup);
 
 SQLite 备份组件的实现行为：
 
-- `SQLiteBackupComponent` 继承 `DbPoolBackupBase`（`Name()` 为 `sqlite`）；SQLite 适配组件加载时自动注册该组件，
+- `SQLite/include/SQLite_Backup.h` 声明 `Sql::SQLite::SQLiteBackupComponent`，它继承 `DbPoolBackupBase`
+  （`Name()` 为 `sqlite`）；SQLite 适配组件加载时自动注册该组件，
   `init<Sql::SQLite::Connection>()` 也会确保注册。
 - 备份源是当前连接池使用的 SQLite 文件路径；`:memory:`、`SQLITE_OPEN_MEMORY` 和 `file:` URI 路径不支持备份，
   `StartBackup()` 返回 `InvalidParam`。

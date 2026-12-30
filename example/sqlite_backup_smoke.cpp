@@ -5,6 +5,7 @@
 /// @copyright   Copyright (c) 2026
 
 #include "DbPool.h"
+#include "SQLite_Backup.h"
 #include "SQLite_Connection.h"
 
 #include <any>
@@ -17,11 +18,15 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 namespace
 {
     namespace fs = std::filesystem;
+
+    static_assert(std::is_base_of<Sql::DbPoolBackupBase, Sql::SQLite::SQLiteBackupComponent>::value,
+                  "SQLiteBackupComponent must derive from Sql::DbPoolBackupBase");
 
     int Fail(const std::string& what)
     {
@@ -145,6 +150,11 @@ int main()
     if (defaults.enabled || defaults.intervalSeconds != 3600 || defaults.maxBackups != 10)
     {
         return Fail("unexpected SQLite backup default configuration");
+    }
+    Sql::SQLite::SQLiteBackupComponent declaredComponent;
+    if (declaredComponent.Name() != "sqlite")
+    {
+        return Fail("SQLite backup component name is unexpected");
     }
 
     Sql::DbPoolConfig poolConfig;
