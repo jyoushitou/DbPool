@@ -8,10 +8,16 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <deque>
 #include <exception>
+#include <functional>
+#include <list>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -19,6 +25,406 @@
 
 namespace Sql
 {
+    /// @brief 热点表主键行缓存、修改频率统计与 LRU 状态
+    struct DbPool::CacheState
+    {
+        using Clock = std::chrono::steady_clock;
+
+        /// @brief 主键行缓存键：表名 + 按主键列顺序排列的主键值
+        struct RowKey
+        {
+            std::string table;
+            std::vector<DbValue> values;
+
+            bool operator==(const RowKey& other) const
+            {
+                return table == other.table && values == other.values;
+            }
+        };
+
+        struct RowKeyHash
+        {
+            std::size_t operator()(const RowKey& key) const noexcept
+            {
+                std::size_t hash = std::hash<std::string>{}(key.table);
+                for (const DbValue& value : key.values)
+                {
+                    const std::size_t valueHash = value.has_value() ? std::hash<std::string>{}(*value) : 0;
+                    hash ^= valueHash + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) + (hash << 6) +
+                            (hash >> 2);
+                }
+                return hash;
+            }
+        };
+
+        struct CachedRow
+        {
+            QueryResult result;
+            std::list<RowKey>::iterator lru;
+        };
+
+        struct ModificationBucket
+        {
+            Clock::time_point time;
+            std::size_t count = 0;
+        };
+
+        struct ModificationRecord
+        {
+            std::deque<ModificationBucket> buckets;
+            Clock::time_point lastModification{};
+        };
+
+        DbPoolCacheConfig config_;
+        std::mutex mutex_;
+        std::unordered_map<RowKey, CachedRow, RowKeyHash> rows_;
+        std::list<RowKey> lru_;
+        std::unordered_map<std::string, ModificationRecord> modifications_;
+        std::unordered_set<std::string> hotTables_;
+
+        /// @brief 应用配置并清空缓存与统计
+        void Configure(const DbPoolCacheConfig& config)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            config_ = config;
+            rows_.clear();
+            lru_.clear();
+            modifications_.clear();
+            hotTables_.clear();
+        }
+
+        /// @brief 尝试命中热点表行缓存；未启用时直接返回 false
+        bool Get(const RowKey& key, QueryResult& result)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled)
+            {
+                return false;
+            }
+            RefreshHotTablesLocked();
+            const auto it = rows_.find(key);
+            if (it == rows_.end())
+            {
+                return false;
+            }
+            if (it->second.lru != lru_.begin())
+            {
+                lru_.splice(lru_.begin(), lru_, it->second.lru);
+            }
+            result = it->second.result;
+            return true;
+        }
+
+        /// @brief 写入一行缓存；只有当前热点表才保留，并按全局容量执行 LRU 淘汰
+        void Put(const RowKey& key, QueryResult result)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled || config_.maxCachedRows == 0)
+            {
+                return;
+            }
+            RefreshHotTablesLocked();
+            if (hotTables_.find(key.table) == hotTables_.end())
+            {
+                return;
+            }
+
+            const auto existing = rows_.find(key);
+            if (existing != rows_.end())
+            {
+                existing->second.result = std::move(result);
+                if (existing->second.lru != lru_.begin())
+                {
+                    lru_.splice(lru_.begin(), lru_, existing->second.lru);
+                }
+                return;
+            }
+
+            while (rows_.size() >= config_.maxCachedRows && !lru_.empty())
+            {
+                rows_.erase(lru_.back());
+                lru_.pop_back();
+            }
+            lru_.push_front(key);
+            rows_.emplace(key, CachedRow{std::move(result), lru_.begin()});
+        }
+
+        /// @brief 成功修改表后清除该表行缓存并记录一次最近修改
+        void OnTableModified(const std::string& table)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled)
+            {
+                return;
+            }
+
+            InvalidateTableLocked(table);
+            const Clock::time_point now = Clock::now();
+            ModificationRecord& record = modifications_[table];
+            record.lastModification = now;
+            if (record.buckets.empty() || now - record.buckets.back().time >= std::chrono::seconds(1))
+            {
+                record.buckets.push_back(ModificationBucket{now, 1});
+            }
+            else
+            {
+                ++record.buckets.back().count;
+            }
+            RefreshHotTablesLocked();
+        }
+
+        /// @brief 清除指定表的行缓存
+        void InvalidateTable(const std::string& table)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            InvalidateTableLocked(table);
+        }
+
+        /// @brief 清空全部缓存行与修改频率统计
+        void Clear()
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            rows_.clear();
+            lru_.clear();
+            modifications_.clear();
+            hotTables_.clear();
+        }
+
+    private:
+        void InvalidateTableLocked(const std::string& table)
+        {
+            for (auto it = rows_.begin(); it != rows_.end();)
+            {
+                if (it->first.table == table)
+                {
+                    lru_.erase(it->second.lru);
+                    it = rows_.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+        }
+
+        /// @brief 按滑动时间窗更新热点表集合，并移除不再属于热点表的缓存行
+        void RefreshHotTablesLocked()
+        {
+            const Clock::time_point now = Clock::now();
+            const auto window = std::chrono::seconds(config_.hotWindowSeconds);
+
+            struct TableHeat
+            {
+                std::string table;
+                std::size_t count = 0;
+                Clock::time_point lastModification{};
+            };
+            std::vector<TableHeat> ranking;
+            for (auto it = modifications_.begin(); it != modifications_.end();)
+            {
+                ModificationRecord& record = it->second;
+                while (!record.buckets.empty() && now - record.buckets.front().time >= window)
+                {
+                    record.buckets.pop_front();
+                }
+                if (record.buckets.empty())
+                {
+                    it = modifications_.erase(it);
+                    continue;
+                }
+
+                std::size_t count = 0;
+                for (const ModificationBucket& bucket : record.buckets)
+                {
+                    count += bucket.count;
+                }
+                ranking.push_back(TableHeat{it->first, count, record.lastModification});
+                ++it;
+            }
+
+            std::sort(ranking.begin(), ranking.end(), [](const TableHeat& left, const TableHeat& right)
+                      {
+                          if (left.count != right.count)
+                          {
+                              return left.count > right.count;
+                          }
+                          if (left.lastModification != right.lastModification)
+                          {
+                              return left.lastModification > right.lastModification;
+                          }
+                          return left.table < right.table;
+                      });
+            if (ranking.size() > config_.hotTableCount)
+            {
+                ranking.resize(config_.hotTableCount);
+            }
+
+            hotTables_.clear();
+            hotTables_.reserve(ranking.size());
+            for (const TableHeat& heat : ranking)
+            {
+                hotTables_.insert(heat.table);
+            }
+            for (auto it = rows_.begin(); it != rows_.end();)
+            {
+                if (hotTables_.find(it->first.table) == hotTables_.end())
+                {
+                    lru_.erase(it->second.lru);
+                    it = rows_.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+        }
+    };
+
+    namespace
+    {
+        /// @brief 自动归还借出连接的 RAII 守卫
+        class ConnectionLease
+        {
+        public:
+            ConnectionLease(DbPool& pool, std::shared_ptr<Connection> connection)
+                : pool_(pool), connection_(std::move(connection))
+            {
+            }
+
+            ~ConnectionLease()
+            {
+                if (connection_)
+                {
+                    pool_.ReConnection(std::move(connection_));
+                }
+            }
+
+            Connection* operator->() const noexcept
+            {
+                return connection_.get();
+            }
+
+            Connection& operator*() const noexcept
+            {
+                return *connection_;
+            }
+
+            ConnectionLease(const ConnectionLease&) = delete;
+            ConnectionLease& operator=(const ConnectionLease&) = delete;
+
+        private:
+            DbPool& pool_;
+            std::shared_ptr<Connection> connection_;
+        };
+
+        struct TableKeyInfo
+        {
+            QueryTable table;
+            std::vector<std::string> primaryKeyColumns;
+        };
+
+        /// @brief 读取表结构并提取主键列
+        bool LoadTableKeyInfo(Connection& connection, const std::string& table, TableKeyInfo& info,
+                              std::string& error)
+        {
+            const QueryTable* structure = nullptr;
+            const auto findTable = [&connection, &table]() -> const QueryTable*
+            {
+                const QueryTableMap& structures = connection.GetTableStructures();
+                const auto it = structures.find(table);
+                return it == structures.end() ? nullptr : &it->second;
+            };
+            structure = findTable();
+            if (structure == nullptr)
+            {
+                connection.RefreshTableStructures();
+                structure = findTable();
+            }
+            if (structure == nullptr)
+            {
+                error = "表结构不存在：" + table;
+                return false;
+            }
+
+            info.table = *structure;
+            info.primaryKeyColumns.clear();
+            if (info.table.columns.size() != info.table.constraints.size())
+            {
+                error = "表结构约束信息不完整：" + table;
+                return false;
+            }
+            for (std::size_t i = 0; i < info.table.columns.size(); ++i)
+            {
+                if (info.table.constraints[i].primaryKey)
+                {
+                    info.primaryKeyColumns.push_back(info.table.columns[i]);
+                }
+            }
+            if (info.primaryKeyColumns.empty())
+            {
+                error = "表没有主键，无法使用主键行缓存：" + table;
+                return false;
+            }
+            return true;
+        }
+
+        /// @brief 校验主键参数并生成按主键列顺序排列的键值及等值条件
+        bool BuildPrimaryKeyInput(const TableKeyInfo& info, const std::vector<DbFieldValue>& primaryKey,
+                                  std::vector<DbValue>& values, std::vector<DbCondition>& conditions,
+                                  std::string& error)
+        {
+            values.clear();
+            conditions.clear();
+            if (primaryKey.size() != info.primaryKeyColumns.size())
+            {
+                error = "主键字段数量不匹配";
+                return false;
+            }
+
+            std::unordered_map<std::string, DbValue> input;
+            input.reserve(primaryKey.size());
+            for (const DbFieldValue& field : primaryKey)
+            {
+                if (!input.emplace(field.column, field.value).second)
+                {
+                    error = "主键字段重复：" + field.column;
+                    return false;
+                }
+            }
+
+            for (const std::string& column : info.primaryKeyColumns)
+            {
+                const auto it = input.find(column);
+                if (it == input.end())
+                {
+                    error = "缺少主键字段：" + column;
+                    return false;
+                }
+                if (!it->second.has_value())
+                {
+                    error = "主键值不能为空：" + column;
+                    return false;
+                }
+                values.push_back(it->second);
+                conditions.push_back(DbCondition{column, DbCompareOp::Equal, it->second});
+            }
+            return true;
+        }
+
+        QueryResult MakeQueryError(QueryStatus status, const std::string& error)
+        {
+            QueryResult result;
+            result.status = status;
+            result.error = error;
+            return result;
+        }
+    } // namespace
+
+    /// @brief 构造连接池单例及其内部缓存状态
+    DbPool::DbPool() : cacheState_(std::make_unique<CacheState>())
+    {
+    }
+
     /// @brief 首次调用时构造连接池单例（C++11 局部静态初始化线程安全）
     DbPool& DbPool::Instance()
     {
@@ -75,6 +481,13 @@ namespace Sql
             Utils::Out::Release::outErr("连接池配置非法：备份间隔必须大于 0");
             return DbPoolResult::InvalidParam;
         }
+        if (poolConfig.cache.enabled &&
+            (poolConfig.cache.hotWindowSeconds == 0 || poolConfig.cache.hotTableCount == 0 ||
+             poolConfig.cache.maxCachedRows == 0))
+        {
+            Utils::Out::Release::outErr("连接池配置非法：缓存时间窗、热点表数量和缓存行数必须大于 0");
+            return DbPoolResult::InvalidParam;
+        }
 
         // shutdown 会 join 监控线程；线程仍可 join 说明连接池正在使用中
         if (monitorThread_.joinable())
@@ -122,6 +535,7 @@ namespace Sql
             connectionCreator_ = std::move(creator);
             connectionConfig_ = std::move(connectionConfig);
             poolConfig_ = poolConfig;
+            cacheState_->Configure(poolConfig.cache);
             for (std::shared_ptr<Connection>& conn : created)
             {
                 idleQueue_.push(std::move(conn));
@@ -401,6 +815,7 @@ namespace Sql
                 conn->Close();
             }
         }
+        cacheState_->Clear();
 
         if (hadBorrowed)
         {
@@ -629,6 +1044,161 @@ namespace Sql
 
         std::lock_guard<std::mutex> lock(backupMutex_);
         backupRunning_ = false;
+    }
+
+    /// @brief 按主键读取一行；命中当前热点表行缓存时直接返回
+    QueryResult DbPool::SelectCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey,
+                                        bool* cacheHit)
+    {
+        if (cacheHit != nullptr)
+        {
+            *cacheHit = false;
+        }
+
+        std::shared_ptr<Connection> connection = GetConnection();
+        if (!connection)
+        {
+            return MakeQueryError(QueryStatus::NotConnected, "连接池未初始化或已关闭");
+        }
+        ConnectionLease lease(*this, std::move(connection));
+
+        TableKeyInfo info;
+        std::string error;
+        if (!LoadTableKeyInfo(*lease, table, info, error))
+        {
+            Utils::Out::Release::outErr("SelectCachedRow 失败：" + error);
+            return MakeQueryError(QueryStatus::InvalidParam, error);
+        }
+        std::vector<DbValue> keyValues;
+        std::vector<DbCondition> conditions;
+        if (!BuildPrimaryKeyInput(info, primaryKey, keyValues, conditions, error))
+        {
+            Utils::Out::Release::outErr("SelectCachedRow 失败：" + error);
+            return MakeQueryError(QueryStatus::InvalidParam, error);
+        }
+
+        CacheState::RowKey key{table, keyValues};
+        QueryResult cachedResult;
+        if (cacheState_->Get(key, cachedResult))
+        {
+            if (cacheHit != nullptr)
+            {
+                *cacheHit = true;
+            }
+            return cachedResult;
+        }
+
+        QueryResult result = lease->SelectWhere("*", table, conditions);
+        if (result.ok && result.data.rows.size() == 1)
+        {
+            cacheState_->Put(key, result);
+        }
+        return result;
+    }
+
+    /// @brief 插入一行并写穿数据库；成功后清表缓存并记录一次修改
+    DbResult DbPool::InsertCachedRow(const std::string& table, const std::vector<DbFieldValue>& fields)
+    {
+        std::shared_ptr<Connection> connection = GetConnection();
+        if (!connection)
+        {
+            return DbResult::NotConnected;
+        }
+        ConnectionLease lease(*this, std::move(connection));
+
+        TableKeyInfo info;
+        std::string error;
+        if (!LoadTableKeyInfo(*lease, table, info, error))
+        {
+            Utils::Out::Release::outErr("InsertCachedRow 失败：" + error);
+            return DbResult::InvalidParam;
+        }
+
+        const DbResult result = lease->Insert(table, fields);
+        if (result == DbResult::Success)
+        {
+            cacheState_->OnTableModified(table);
+        }
+        return result;
+    }
+
+    /// @brief 按主键更新一行并写穿数据库；成功后清表缓存并记录一次修改
+    DbResult DbPool::UpdateCachedRow(const std::string& table, const std::vector<DbFieldValue>& fields,
+                                     const std::vector<DbFieldValue>& primaryKey)
+    {
+        std::shared_ptr<Connection> connection = GetConnection();
+        if (!connection)
+        {
+            return DbResult::NotConnected;
+        }
+        ConnectionLease lease(*this, std::move(connection));
+
+        TableKeyInfo info;
+        std::string error;
+        if (!LoadTableKeyInfo(*lease, table, info, error))
+        {
+            Utils::Out::Release::outErr("UpdateCachedRow 失败：" + error);
+            return DbResult::InvalidParam;
+        }
+        std::vector<DbValue> keyValues;
+        std::vector<DbCondition> conditions;
+        if (!BuildPrimaryKeyInput(info, primaryKey, keyValues, conditions, error))
+        {
+            Utils::Out::Release::outErr("UpdateCachedRow 失败：" + error);
+            return DbResult::InvalidParam;
+        }
+
+        const DbResult result = lease->Update(table, fields, conditions);
+        if (result == DbResult::Success)
+        {
+            cacheState_->OnTableModified(table);
+        }
+        return result;
+    }
+
+    /// @brief 按主键删除一行并写穿数据库；成功后清表缓存并记录一次修改
+    DbResult DbPool::DeleteCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey)
+    {
+        std::shared_ptr<Connection> connection = GetConnection();
+        if (!connection)
+        {
+            return DbResult::NotConnected;
+        }
+        ConnectionLease lease(*this, std::move(connection));
+
+        TableKeyInfo info;
+        std::string error;
+        if (!LoadTableKeyInfo(*lease, table, info, error))
+        {
+            Utils::Out::Release::outErr("DeleteCachedRow 失败：" + error);
+            return DbResult::InvalidParam;
+        }
+        std::vector<DbValue> keyValues;
+        std::vector<DbCondition> conditions;
+        if (!BuildPrimaryKeyInput(info, primaryKey, keyValues, conditions, error))
+        {
+            Utils::Out::Release::outErr("DeleteCachedRow 失败：" + error);
+            return DbResult::InvalidParam;
+        }
+
+        const DbResult result = lease->DeleteWhere(table, conditions);
+        if (result == DbResult::Success)
+        {
+            cacheState_->OnTableModified(table);
+        }
+        return result;
+    }
+
+    /// @brief 清除指定表的行缓存
+    void DbPool::InvalidateCachedTable(const std::string& table)
+    {
+        cacheState_->InvalidateTable(table);
+    }
+
+    /// @brief 清空全部缓存行与修改频率统计
+    void DbPool::ClearCache()
+    {
+        cacheState_->Clear();
     }
 
     /// @brief 周期巡检空闲队列并回收超时临时连接，同时清理失效借出记录

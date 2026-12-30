@@ -61,6 +61,8 @@ namespace Sql
     ///              后台监控线程按 idleTimeoutSeconds 回收临时空闲连接，并清理已失效的借出记录。
     ///              通用备份默认关闭；备份组件由适配组件注册（SQLite 适配组件提供 SQLite 实现），
     ///              也可通过 SetBackupComponent() 替换，核心库不依赖具体备份实现。
+    ///              热点表主键行缓存默认启用：按最近修改频率选择热点表，以主键为键 LRU 缓存行；
+    ///              写入采用写穿并清除对应表缓存。只有 DbPool 的缓存读写接口参与统计、缓存与失效。
     ///              池内队列与借出记录由 mutex_ 保护；可通过 Connection::AsShared<T>() 获取子类共享指针。
     /// @warning     连接对象本身非线程安全，同一条连接同一时刻只能由一个线程使用
     /// @warning     数据库客户端驱动/运行库的生命周期必须覆盖连接池的使用期；
@@ -210,9 +212,51 @@ namespace Sql
         /// @brief      获取备份状态快照
         DbPoolBackupStatus GetBackupStatus();
 
+        /// @brief      按主键读取一行；热点表优先命中连接池行缓存
+        /// @param[in]  table      表名；必须是当前数据库中存在且带主键的表
+        /// @param[in]  primaryKey 主键列与值，必须完整覆盖该表主键且值非 NULL，顺序不限
+        /// @param[out] cacheHit   可选；true 表示本次直接命中缓存，false 表示未命中
+        /// @return     查询结果；未命中时回源数据库，成功且只返回一行时会按热点规则写入缓存
+        /// @note       缓存未启用或表不是当前热点表时，本接口只执行数据库查询。表无主键、表结构不存在、
+        ///             主键字段不完整或主键值为 NULL 时返回 status=InvalidParam；连接池未初始化时返回
+        ///             status=NotConnected。只有通过本接口触发的 DML 才计入修改频率；直接通过 Connection
+        ///             执行的读写不经过缓存，外部修改后应调用 InvalidateCachedTable()
+        QueryResult SelectCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey,
+                                    bool* cacheHit = nullptr);
+
+        /// @brief      插入一行并写穿数据库
+        /// @param[in]  table  表名；必须是带主键的表
+        /// @param[in]  fields 列名与列值列表
+        /// @return     Connection::Insert() 的返回值；成功后清除该表缓存并记录一次修改
+        /// @note       缓存未启用时只执行数据库写入；本接口要求表存在主键，无主键时应使用常规 Connection 接口
+        DbResult InsertCachedRow(const std::string& table, const std::vector<DbFieldValue>& fields);
+
+        /// @brief      按主键更新一行并写穿数据库
+        /// @param[in]  table      表名；必须是带主键的表
+        /// @param[in]  fields     列名与新值列表
+        /// @param[in]  primaryKey 主键列与值，必须完整覆盖主键且值非 NULL
+        /// @return     Connection::Update() 的返回值；成功后清除该表缓存并记录一次修改
+        /// @note       缓存未启用时只执行数据库写入
+        DbResult UpdateCachedRow(const std::string& table, const std::vector<DbFieldValue>& fields,
+                                 const std::vector<DbFieldValue>& primaryKey);
+
+        /// @brief      按主键删除一行并写穿数据库
+        /// @param[in]  table      表名；必须是带主键的表
+        /// @param[in]  primaryKey 主键列与值，必须完整覆盖主键且值非 NULL
+        /// @return     Connection::DeleteWhere() 的返回值；成功后清除该表缓存并记录一次修改
+        /// @note       缓存未启用时只执行数据库写入
+        DbResult DeleteCachedRow(const std::string& table, const std::vector<DbFieldValue>& primaryKey);
+
+        /// @brief      清除指定表的缓存行（不重置修改频率统计）
+        /// @note       通过 Connection 直接写库、外部进程改库或执行 DDL 后应调用本接口
+        void InvalidateCachedTable(const std::string& table);
+
+        /// @brief      清空全部缓存行和修改频率统计
+        void ClearCache();
+
     private:
         /// @brief 禁止外部构造单例
-        DbPool() = default;
+        DbPool();
 
         /// @brief 禁止外部析构单例；析构时停止备份并关闭仍存活的空闲与借出连接
         ~DbPool();
@@ -240,6 +284,9 @@ namespace Sql
         /// @return     等待在锁外关闭的连接列表
         std::vector<std::shared_ptr<Connection>> TakeConnectionsLocked(bool& hadBorrowed);
 
+        /// @brief 热点表主键行缓存与修改频率统计的内部状态
+        struct CacheState;
+
         /// @brief 备份线程主循环：立即备份一次，之后按间隔周期备份
         void BackupLoop(DbPoolBackupConfig config, std::string sourcePath,
                         std::shared_ptr<DbPoolBackupBase> component, std::string componentName);
@@ -263,5 +310,6 @@ namespace Sql
         bool backupStop_ = false;                                ///< 备份线程停止标志
         bool backupRunning_ = false;                             ///< 备份任务是否正在运行
         bool shuttingDown_ = false;                              ///< shutdown 正在执行，阻止新的备份启动
+        std::unique_ptr<CacheState> cacheState_;                 ///< 热点表主键行缓存与修改频率状态
     };
 } // namespace Sql

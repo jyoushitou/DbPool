@@ -17,7 +17,8 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 通过连接类型模板参数接入具体后端的**通用连接池 `DbPool`**，只对数据库官方 C API 做薄封装：
 
 - **1 + n 组件拆分**：核心组件 `dbpool` 只含通用连接池和 `Connection`、`ConnectionConfig`、`QueryResult`、
-  `QueryTable`、`DbPoolConfig`、`DbPoolBackupConfig`、`DbPoolBackupStatus`、`DbPoolBackupBase` 等公共接口与类型，
+  `QueryTable`、`DbPoolConfig`、`DbPoolBackupConfig`、`DbPoolBackupStatus`、`DbPoolBackupBase`、`DbPoolCacheConfig`
+  等公共接口与类型，
   不依赖任何数据库客户端；
   `dbpool-mysql`、`dbpool-sqlite`、`dbpool-postgresql`、`dbpool-sqlserver`
   各自是独立的 CMake 组件与链接目标，只依赖对应数据库的客户端库。
@@ -61,6 +62,8 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
 ## ✨ 功能特性
 
 - 🗄️ **通用连接池 DbPool** — 以 `Connection` 和模板连接类型为接口，完成预创建、等待队列限流、空闲回收与 Ping 失败重建
+- 🔥 **热点表主键行缓存（默认启用）** — `DbPool` 按最近修改频率自动选择热点表，主键行按 LRU 缓存；使用缓存读写接口时
+  写穿数据库、清除对应表缓存并更新修改频率
 - 💾 **通用备份接口（默认关闭，SQLite 组件实现）** — `DbPool` 提供与数据库无关的备份配置、启停、状态与定时调度，
   备份组件可通过继承 `DbPoolBackupBase` 替换；SQLite 适配组件提供在线备份实现，未注册备份组件时启动备份
   会抛出 `std::runtime_error`
@@ -81,6 +84,7 @@ DbPool/
 │   │   ├── Common.h                  # 公共基础类型：状态、字段类型、值、条件、分页
 │   │   ├── Connection.h              # 通用连接基类
 │   │   ├── DbPoolBackup.h            # 通用备份配置、状态、组件接口与文件型备份基类
+│   │   ├── DbPoolCache.h             # 热点表主键行缓存配置
 │   │   ├── DbPoolConfig.h            # 连接配置、连接池配置与返回结果
 │   │   ├── QueryResult.h             # 查询行、查询数据与通用查询结果
 │   │   └── QueryTable.h              # 表结构、列约束、列默认值与表结构映射
@@ -97,7 +101,7 @@ DbPool/
 ├── SQLServer/                         # ★ SQL Server 单连接（ODBC C API）
 │   ├── include/                       # SQLServer_Connection.h
 │   └── source/                        # SQLServer_Connection.cpp
-├── example/                           # 演示程序与测试（dbpool_demo / dbpool_smoke / sqlite_smoke / sqlite_backup_smoke / backup_unavailable_smoke / postgresql_smoke / sqlserver_smoke / dbpool_pool_smoke）
+├── example/                           # 演示程序与测试（dbpool_demo / dbpool_smoke / sqlite_smoke / sqlite_backup_smoke / backup_unavailable_smoke / cache_smoke / postgresql_smoke / sqlserver_smoke / dbpool_pool_smoke）
 ├── cmake/                             # DbPoolLibrary.cmake / 查找模块 / 1+n 组件配置模板
 ├── ports/jyoushitou-dbpool/           # vcpkg 覆盖端口（features: mysql/sqlite/postgresql/sqlserver）
 ├── source/                            # ★ 通用连接池核心
@@ -161,7 +165,7 @@ cmake -B build -G "Visual Studio 18 2026" -A x64 -DDBPOOL_BUILD_SQLITE=OFF -DDBP
   `dbpool_sqlite` / `dbpool_postgresql` / `dbpool_sqlserver`（各自独立 DLL / 静态库）
 - `build/example/Release/dbpool_demo.exe` —— **独立可运行的演示程序**（仅当 MySQL 适配组件已构建）
 - `DBPOOL_BUILD_TESTS=ON` 时，`dbpool_backup_unavailable_smoke`（仅链接核心）、`dbpool_smoke` /
-  `dbpool_sqlite_smoke` / `dbpool_sqlite_backup_smoke` / `dbpool_pool_smoke` / `dbpool_postgresql_smoke` /
+  `dbpool_sqlite_smoke` / `dbpool_sqlite_backup_smoke` / `dbpool_cache_smoke` / `dbpool_pool_smoke` / `dbpool_postgresql_smoke` /
   `dbpool_sqlserver_smoke`（对应的适配组件已构建时）也统一放在 `build/example/Release/`，可运行
   `ctest --test-dir build -C Release`
 
@@ -194,7 +198,7 @@ cmake --install build --config Release --prefix D:/sdk/dbpool
 
 | 组件名 | CMake 目标 | 内容 | 额外依赖 |
 | ------ | ---------- | ---- | -------- |
-| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `ConnectionConfig` / `QueryResult` / `QueryTable` / `DbPoolConfig` / `DbPoolResult` / `DbPoolBackupConfig` / `DbPoolBackupStatus` / `DbPoolBackupBase` | 仅 Utils、Threads |
+| `dbpool` | `dbpool::core` | 通用连接池 / `Connection` / `ConnectionConfig` / `QueryResult` / `QueryTable` / `DbPoolConfig` / `DbPoolResult` / `DbPoolBackupConfig` / `DbPoolBackupStatus` / `DbPoolBackupBase` / `DbPoolCacheConfig` | 仅 Utils、Threads |
 | `dbpool-mysql` | `dbpool::mysql` | MySQL 单连接 | MySQL 客户端 |
 | `dbpool-sqlite` | `dbpool::sqlite` | SQLite 单连接与备份组件实现 | sqlite3 |
 | `dbpool-postgresql` | `dbpool::postgresql` | PostgreSQL 单连接 | libpq |
@@ -307,6 +311,7 @@ if (sqlServer.Connect(sqlServerConfig))
   `QueryTableMap`。
 - `QueryResult.h`：`QueryRow`、`QueryData` 与 `QueryResult`。
 - `DbPoolBackup.h`：`DbPoolBackupConfig`、`DbPoolBackupStatus` 与备份组件基类 `DbPoolBackupBase`。
+- `DbPoolCache.h`：热点表主键行缓存配置 `DbPoolCacheConfig`。
 - `DbPoolConfig.h`：`ConnectionConfig`、`DbPoolConfig` 与 `DbPoolResult`。
 - `Connection.h`：通用连接基类 `Connection`。
 
@@ -713,6 +718,68 @@ SQLite 备份组件的实现行为：
 - 每次备份生成独立文件，命名为 `<源数据库文件名>.backup-<本地时间 YYYYMMDD-HHMMSS-mmm>.bak`，例如
   `app.db.backup-20261230-080000-123.bak`。`maxBackups` 只统计并清理由 SQLite 组件生成的、同一源数据库的历史备份。
 
+### 热点表主键行缓存（默认启用）
+
+`DbPool` 内置按主键缓存行数据的热点表缓存，默认配置位于 `DbPoolConfig::cache`：
+
+```cpp
+struct DbPoolCacheConfig
+{
+    bool enabled = true;                ///< 默认启用
+    unsigned int hotWindowSeconds = 60; ///< 热点表统计的最近时间窗（秒）
+    std::size_t hotTableCount = 1;      ///< 只缓存最近修改最频繁的前 N 张表
+    std::size_t maxCachedRows = 1024;   ///< 所有热点表合计最多缓存的主键行数
+};
+```
+
+缓存行为：
+
+- 只统计通过 `DbPool` 缓存接口成功执行的 `InsertCachedRow` / `UpdateCachedRow` / `DeleteCachedRow`，按表在滑动时间窗内的
+  修改次数选择前 `hotTableCount` 张热点表；次数相同时最近修改的表优先。
+- 只有热点表的行会被缓存。缓存键由表名和按主键列顺序排列的主键值组成，支持复合主键；所有热点表的缓存行共享
+  `maxCachedRows` 容量，按 LRU 淘汰。缓存行只来自 `SelectCachedRow` 成功查询到的单行结果，空结果和失败结果不缓存。
+- 写入采用**写穿**：缓存写接口同步写入数据库，成功后立即清除该表的全部缓存行（下一次读回源重新建立缓存），并记录
+  一次表修改；表不再属于热点表时，其缓存行会被移除。
+- `enabled` 为 `false` 时，缓存读写接口仍执行数据库操作，但不读写缓存、不记录修改频率。
+- 表必须有主键才能使用缓存接口（无主键返回 `InvalidParam`）；`primaryKey` 必须完整覆盖主键列，顺序不限，值不能为 NULL。
+- 直接通过 `Connection` 的 `Query` / `QueryNoReturn` / DML / DDL 不经过本缓存，也不会更新修改频率；外部直接改库、
+  执行 DDL 或切换连接池后端后，应调用 `InvalidateCachedTable(table)` 或 `ClearCache()`。
+- 缓存仅在当前进程内有效，不保证与其他进程的写入一致；多进程同时写同一张表时，需要在写后主动失效或缩短时间窗。
+- `init` 和 `shutdown` 会清空缓存行与修改频率统计；启用缓存时 `hotWindowSeconds`、`hotTableCount`、
+  `maxCachedRows` 都必须大于 0，否则 `init` 返回 `InvalidParam`。
+
+缓存接口（[DbPool.h](source/include/DbPool.h)）：
+
+- `SelectCachedRow(table, primaryKey, cacheHit)`：按主键读取一行；命中热点表缓存时直接返回缓存结果，
+  未命中时通过连接池回源数据库并在条件满足时写入缓存。`cacheHit` 可传空；返回 `QueryResult`。
+- `InsertCachedRow(table, fields)`：写穿插入一行，成功后清除该表缓存并记录一次修改；返回 `Connection::Insert()` 结果。
+- `UpdateCachedRow(table, fields, primaryKey)`：按主键写穿更新一行，成功后清除该表缓存并记录一次修改。
+- `DeleteCachedRow(table, primaryKey)`：按主键写穿删除一行，成功后清除该表缓存并记录一次修改。
+- `InvalidateCachedTable(table)`：清除指定表的缓存行（不重置修改频率统计）。
+- `ClearCache()`：清空全部缓存行和修改频率统计。
+
+使用示例：
+
+```cpp
+Sql::DbPoolConfig poolConfig;
+poolConfig.cache.enabled = true;
+poolConfig.cache.hotWindowSeconds = 60;
+poolConfig.cache.hotTableCount = 1;
+poolConfig.cache.maxCachedRows = 1024;
+
+Sql::DbPool& pool = Sql::DbPool::Instance();
+pool.init<Sql::SQLite::Connection>(poolConfig, sqliteConfig);
+
+// 写穿数据库，成功后清空 users 表缓存并记录修改
+pool.InsertCachedRow("users", {{"id", "1"}, {"name", "alice"}});
+pool.UpdateCachedRow("users", {{"name", "alice2"}}, {{"id", "1"}});
+
+bool hit = false;
+Sql::QueryResult row = pool.SelectCachedRow("users", {{"id", "1"}}, &hit); // 首次未命中并回源
+row = pool.SelectCachedRow("users", {{"id", "1"}}, &hit);                   // 热点表行缓存命中
+pool.InvalidateCachedTable("users"); // 外部直接改库或 DDL 后手动失效
+```
+
 ### 常用参数
 
 | 选项 | 默认 | 说明 |
@@ -750,9 +817,14 @@ MySQL / SQLite / PostgreSQL / SQL Server 适配组件都只提供单连接对象
   └─ 定时巡检（5~60s）→ 回收空闲超时的临时连接，并清理已失效的借出 weak_ptr
 
 通用备份线程（默认关闭）
-  ├─ StartBackup() / init 时 backup.enabled=true → 立即备份一次，之后按 intervalSeconds 周期备份
+├─ StartBackup() / init 时 backup.enabled=true → 立即备份一次，之后按 intervalSeconds 周期备份
 ├─ DbPool 调用已注册的 DbPoolBackupBase → SQLite 组件调用 sqlite3_backup_* 生成时间戳文件并清理旧备份
-  └─ StopBackup() / shutdown() → 通知停止并 join，等待当前备份完成
+└─ StopBackup() / shutdown() → 通知停止并 join，等待当前备份完成
+
+热点表主键行缓存（默认启用）
+├─ InsertCachedRow / UpdateCachedRow / DeleteCachedRow → 写穿数据库；成功后清空该表缓存并记录修改频率
+├─ 滑动时间窗统计 → 取最近修改最频繁的前 hotTableCount 张热点表
+└─ SelectCachedRow → 热点表主键行 LRU 缓存命中则直接返回，否则回源并按 maxCachedRows 缓存单行结果
 ```
 
 ### 等待队列上限

@@ -5,6 +5,7 @@
 #   dbpool_sqlite_smoke      SQLite 单连接真实读写（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_sqlite_backup_smoke 通用备份接口的 SQLite 实现与组件替换（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_pool_smoke        DbPool 通用连接池（DBPOOL_BUILD_TESTS + dbpool_sqlite）
+#   dbpool_cache_smoke       连接池热点表主键行缓存（DBPOOL_BUILD_TESTS + dbpool_sqlite）
 #   dbpool_backup_unavailable_smoke 未注册备份组件抛异常、自定义组件注册与清除（仅 dbpool_core）
 #   dbpool_postgresql_smoke  PostgreSQL 单连接链接与未连接状态（DBPOOL_BUILD_TESTS + dbpool_postgresql）
 #   dbpool_sqlserver_smoke   SQL Server ODBC 单连接（DBPOOL_BUILD_TESTS + dbpool_sqlserver）
@@ -81,6 +82,12 @@ if(DBPOOL_BUILD_TESTS)
         target_link_libraries(dbpool_sqlite_backup_smoke PRIVATE dbpool_sqlite)
         dbpool_copy_runtime(dbpool_sqlite_backup_smoke)
         add_test(NAME dbpool_sqlite_backup_smoke COMMAND dbpool_sqlite_backup_smoke)
+
+        # 连接池热点表主键行缓存：LRU、写穿失效、热点表切换、时间窗与禁用
+        add_executable(dbpool_cache_smoke dbpool_cache_smoke.cpp)
+        target_link_libraries(dbpool_cache_smoke PRIVATE dbpool_sqlite)
+        dbpool_copy_runtime(dbpool_cache_smoke)
+        add_test(NAME dbpool_cache_smoke COMMAND dbpool_cache_smoke)
     endif()
 
     if(TARGET dbpool_postgresql)

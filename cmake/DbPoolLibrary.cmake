@@ -146,6 +146,7 @@ set(DBPOOL_CORE_PUBLIC_HEADERS
     "${DBPOOL_SOURCE_ROOT}/Common/include/Common.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/Connection.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolBackup.h"
+    "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolCache.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/DbPoolConfig.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/QueryResult.h"
     "${DBPOOL_SOURCE_ROOT}/Common/include/QueryTable.h"
