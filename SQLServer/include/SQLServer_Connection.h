@@ -14,6 +14,7 @@
 #include <winsock2.h>
 #endif
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
