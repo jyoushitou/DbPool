@@ -252,6 +252,14 @@ namespace Sql
         ///             超过保留时长的历史快照；本次刚创建的快照始终保留。
         void SetSnapshotRetentionSeconds(unsigned int seconds);
 
+        /// @brief      设置自动保存数据库快照的间隔
+        /// @param[in]  seconds 两次自动快照之间的秒数；0 表示使用 StartBackup() 配置的 intervalSeconds
+        /// @note       仅影响包含数据库快照的备份任务（DatabaseOnly / Both）；FileOnly 任务仍使用配置间隔。
+        ///             Both 模式下文件备份与数据库快照作为一个备份操作使用同一调度间隔。
+        ///             任务启动时会立即执行一次备份；运行期间修改本接口会唤醒等待中的任务并按新间隔重新调度。
+        ///             该设置是进程级覆盖值，对之后启动的备份任务同样生效。
+        void SetSnapshotIntervalSeconds(unsigned int seconds);
+
         /// @brief      启动备份任务
         /// @param[in]  config 备份配置；intervalSeconds 必须大于 0
         /// @return     Success 启动成功；InvalidParam 配置非法，或当前连接池无法由已注册备份组件处理；
@@ -385,6 +393,8 @@ namespace Sql
         std::condition_variable backupCv_;                       ///< 唤醒备份线程退出等待
         bool backupStop_ = false;                                ///< 备份线程停止标志
         bool backupRunning_ = false;                             ///< 备份任务是否正在运行
+        unsigned int snapshotIntervalOverrideSeconds_ = 0;       ///< 快照自动保存间隔覆盖值；0 使用配置值
+        unsigned long long snapshotIntervalRevision_ = 0;        ///< 调度间隔版本；运行中修改后重新调度
         bool shuttingDown_ = false;                              ///< shutdown 正在执行，阻止新的备份启动
         std::unique_ptr<CacheState> cacheState_;                 ///< 统一缓存与修改频率状态
     };

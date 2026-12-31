@@ -102,6 +102,7 @@ namespace
         }
         return baseName.substr(0, baseName.size() - 19);
     }
+
 } // namespace
 
 int main()
@@ -391,6 +392,27 @@ int main()
         {
             (void)pool.shutdown();
             return Fail("DbPool 备份状态未正确记录数据库快照输出");
+        }
+        const std::string firstOutput = status.lastDatabaseOutput;
+        pool.SetSnapshotIntervalSeconds(1);
+        std::string secondOutput;
+        const auto intervalDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+        while (std::chrono::steady_clock::now() < intervalDeadline)
+        {
+            const Sql::DbPoolBackupStatus latest = pool.GetBackupStatus();
+            if (latest.lastSucceeded && latest.lastDatabaseOutput != firstOutput)
+            {
+                secondOutput = latest.lastDatabaseOutput;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        pool.SetSnapshotIntervalSeconds(0);
+        if (secondOutput.empty() || !fs::exists(fs::u8path(secondOutput)))
+        {
+            std::printf("snapshot interval error: %s\n", pool.GetBackupStatus().lastError.c_str());
+            (void)pool.shutdown();
+            return Fail("SetSnapshotIntervalSeconds 未按新间隔自动保存快照");
         }
         if (pool.StopBackup() != Sql::DbPoolResult::Success || pool.GetBackupStatus().running)
         {

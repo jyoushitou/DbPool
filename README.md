@@ -967,10 +967,13 @@ bool removed = pool.RemoveSnapshotDriver("mysql");
 驱动注册表由进程内 `DbPool` 单例统一管理，内部使用互斥锁，适配组件自动注册与手工注册都走同一个注册表。
 移除或替换驱动不会中断已持有驱动共享指针、正在执行的备份，新状态从下一次查找开始生效。
 
-快照保留策略接口（`DbPool.h`）：
+快照调度与保留策略接口（`DbPool.h`）：
 
 ```cpp
 Sql::DbPool& pool = Sql::DbPool::Instance();
+
+// 自动保存数据库快照的间隔（秒）；0 表示使用 StartBackup() 配置的 intervalSeconds
+pool.SetSnapshotIntervalSeconds(3600);
 
 // 同一源标识最多保留的数据库快照数量；0 表示不按数量限制
 pool.SetSnapshotMaxCount(24);
@@ -979,7 +982,11 @@ pool.SetSnapshotMaxCount(24);
 pool.SetSnapshotRetentionSeconds(7U * 24U * 60U * 60U);
 ```
 
-- 两个接口只作用于数据库快照，不影响文件备份；默认值均为 `0`，保持原有只按 `maxBackups` 清理的行为。
+- `SetSnapshotIntervalSeconds()` 设置数据库快照的自动保存间隔，默认 `0` 使用 `DbPoolBackupConfig::intervalSeconds`。
+  仅影响 `DatabaseOnly` / `Both` 任务；`FileOnly` 仍使用配置间隔。`Both` 模式下文件备份和数据库快照属于同一次
+  备份操作，共用该调度间隔。`StartBackup()` 启动后仍立即执行第一次备份。
+- 运行期间修改自动保存间隔会唤醒正在等待的任务并按新间隔重新调度；设置是进程级覆盖值，也作用于之后启动的任务。
+- 数量上限和保留时长只作用于数据库快照，不影响文件备份；默认值均为 `0`，保持原有只按 `maxBackups` 清理的行为。
 - 数量上限是进程级策略，按同一源标识分别计数；与单次备份配置的 `DbPoolBackupConfig::maxBackups` 同时非零时取较小值。
 - 时间清理依据快照名称中的本地创建时间戳；超过保留时长的历史快照在下次成功创建快照后删除。本次刚创建的快照始终保留，
   即使备份耗时超过保留时长也不会删除。

@@ -1655,6 +1655,17 @@ namespace Sql
         backupComponent_ = std::move(component);
     }
 
+    /// @brief 设置自动数据库快照间隔，并唤醒运行中的备份任务重新调度
+    void DbPool::SetSnapshotIntervalSeconds(unsigned int seconds)
+    {
+        {
+            std::lock_guard<std::mutex> lock(backupMutex_);
+            snapshotIntervalOverrideSeconds_ = seconds;
+            ++snapshotIntervalRevision_;
+        }
+        backupCv_.notify_all();
+    }
+
     /// @brief 启动备份任务；未注册备份组件时抛出异常
     DbPoolResult DbPool::StartBackup(const DbPoolBackupConfig& config)
     {
@@ -1832,6 +1843,16 @@ namespace Sql
     void DbPool::BackupLoop(DbPoolBackupConfig config, DbPoolBackupSource source,
                             std::shared_ptr<DbPoolBackupBase> component, std::string componentName)
     {
+        const bool snapshotMode = config.mode == DbPoolBackupMode::DatabaseOnly ||
+                                  config.mode == DbPoolBackupMode::Both;
+        const auto effectiveIntervalSeconds = [this, &config, snapshotMode]() -> unsigned int
+        {
+            if (snapshotMode && snapshotIntervalOverrideSeconds_ > 0)
+            {
+                return snapshotIntervalOverrideSeconds_;
+            }
+            return config.intervalSeconds;
+        };
         while (true)
         {
             {
@@ -1910,8 +1931,42 @@ namespace Sql
             }
 
             std::unique_lock<std::mutex> lock(backupMutex_);
-            if (backupCv_.wait_for(lock, std::chrono::seconds(config.intervalSeconds),
-                                   [this]() { return backupStop_; }))
+            bool stopped = false;
+            while (!backupStop_)
+            {
+                const unsigned long long revision =
+                    snapshotMode ? snapshotIntervalRevision_ : 0;
+                const auto deadline =
+                    std::chrono::steady_clock::now() + std::chrono::seconds(effectiveIntervalSeconds());
+                bool intervalChanged = false;
+                while (!backupStop_)
+                {
+                    const std::cv_status waitStatus = backupCv_.wait_until(lock, deadline);
+                    if (backupStop_)
+                    {
+                        break;
+                    }
+                    if (snapshotMode && snapshotIntervalRevision_ != revision)
+                    {
+                        intervalChanged = true;
+                        break;
+                    }
+                    if (waitStatus == std::cv_status::timeout)
+                    {
+                        break;
+                    }
+                }
+                if (backupStop_)
+                {
+                    stopped = true;
+                    break;
+                }
+                if (!intervalChanged)
+                {
+                    break;
+                }
+            }
+            if (stopped)
             {
                 break;
             }
