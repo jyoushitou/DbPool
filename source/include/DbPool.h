@@ -240,6 +240,18 @@ namespace Sql
         /// @return     去重后按字母排序的小写适配器名称
         std::vector<std::string> GetSnapshotDriverNames() const;
 
+        /// @brief      设置同一源标识最多保留的数据库快照数量
+        /// @param[in]  maxCount 最大保留数量；0 表示不按数量限制
+        /// @note       仅作用于数据库快照，不影响文件备份。该值作为进程级上限，与单次备份配置的
+        ///             DbPoolBackupConfig::maxBackups 同时非零时取较小值；清理发生在成功创建新快照后。
+        void SetSnapshotMaxCount(std::size_t maxCount);
+
+        /// @brief      设置数据库快照的保留时长
+        /// @param[in]  seconds 保留秒数；0 表示不按时间清理
+        /// @note       仅作用于数据库快照，不影响文件备份。成功创建新快照后，会清理同一源标识下
+        ///             超过保留时长的历史快照；本次刚创建的快照始终保留。
+        void SetSnapshotRetentionSeconds(unsigned int seconds);
+
         /// @brief      启动备份任务
         /// @param[in]  config 备份配置；intervalSeconds 必须大于 0
         /// @return     Success 启动成功；InvalidParam 配置非法，或当前连接池无法由已注册备份组件处理；

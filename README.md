@@ -71,7 +71,8 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   共用一份以 SQL 文本为键的缓存；所有条目共享容量、LRU 和默认 24 小时滑动 TTL
 - 💾 **通用备份接口（默认关闭，四个适配组件均支持两种形式）** — 可仅生成备份文件、仅把整库快照写入独立目标数据库，
   或两者同时执行。文件备份：SQLite 在线备份 API、MySQL `mysqldump`、PostgreSQL `pg_dump`、SQL Server T-SQL 脚本；
-  数据库快照通过统一跨引擎引擎写入另一个数据源，按时间戳创建独立备份数据库并按 `maxBackups` 清理。
+  数据库快照通过统一跨引擎引擎写入另一个数据源，按时间戳创建独立备份数据库，并按 `maxBackups`、全局数量上限
+  和保留时长清理历史快照。
   未注册备份组件时启动备份会抛出 `std::runtime_error`
 - 📦 **1 + n 独立组件** — 核心连接池 `dbpool::core` 无数据库依赖；每个数据库适配组件只携带自己的客户端依赖
 - 🧩 **四个单连接封装** — MySQL、SQLite、PostgreSQL、SQL Server 各自封装官方 C API / ODBC 的连接、Ping 与查询
@@ -935,8 +936,9 @@ pool.init<Sql::MySQL::Connection>(poolConfig, mysqlConfig);
 - 源数据在一致性事务中读取：MySQL 使用 `REPEATABLE READ + START TRANSACTION WITH CONSISTENT SNAPSHOT`，
   PostgreSQL 使用 `REPEATABLE READ READ ONLY`，SQLite 使用事务，SQL Server 使用 `REPEATABLE READ` 事务。
   MySQL 非事务表（如 MyISAM）无法保证一致性，会在告警中注明。
-- `maxBackups` 同时用于文件和数据库快照；只清理同一源前缀、由本引擎生成的目标，成功后清理旧快照失败仅告警，不删除
-  本次成功快照。目标在校验、建表、写入、索引、同引擎对象任一步失败时会尽力删除本次新建对象；同时在文件+数据库模式中，
+- `maxBackups` 同时用于文件和数据库快照；数据库快照还受 `DbPool::SetSnapshotMaxCount()` 与
+  `DbPool::SetSnapshotRetentionSeconds()` 管理。只清理同一源前缀、由本引擎生成的目标，清理旧快照失败仅告警，
+  不删除本次成功快照。目标在校验、建表、写入、索引、同引擎对象任一步失败时会尽力删除本次新建对象；同时在文件+数据库模式中，
   一种形式失败不会丢弃另一种形式已成功的输出。
 - 目标连接语义：MySQL 的 `database` 被忽略（使用管理员连接）；PostgreSQL 的 `database` 是管理员连接库，空时用
   `postgres`；SQL Server 使用配置/连接串连接后执行 `USE` 切换新库；SQLite 的 `path` 是放置快照文件的目录。
@@ -964,6 +966,24 @@ bool removed = pool.RemoveSnapshotDriver("mysql");
 
 驱动注册表由进程内 `DbPool` 单例统一管理，内部使用互斥锁，适配组件自动注册与手工注册都走同一个注册表。
 移除或替换驱动不会中断已持有驱动共享指针、正在执行的备份，新状态从下一次查找开始生效。
+
+快照保留策略接口（`DbPool.h`）：
+
+```cpp
+Sql::DbPool& pool = Sql::DbPool::Instance();
+
+// 同一源标识最多保留的数据库快照数量；0 表示不按数量限制
+pool.SetSnapshotMaxCount(24);
+
+// 数据库快照保留秒数；0 表示不按时间清理，例如这里设置 7 天
+pool.SetSnapshotRetentionSeconds(7U * 24U * 60U * 60U);
+```
+
+- 两个接口只作用于数据库快照，不影响文件备份；默认值均为 `0`，保持原有只按 `maxBackups` 清理的行为。
+- 数量上限是进程级策略，按同一源标识分别计数；与单次备份配置的 `DbPoolBackupConfig::maxBackups` 同时非零时取较小值。
+- 时间清理依据快照名称中的本地创建时间戳；超过保留时长的历史快照在下次成功创建快照后删除。本次刚创建的快照始终保留，
+  即使备份耗时超过保留时长也不会删除。
+- 数量与时间清理都只针对同一源前缀；删除旧快照失败会写入 `lastWarnings`，不影响本次备份成功状态。
 
 可选真实集成测试：
 

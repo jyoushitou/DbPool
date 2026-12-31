@@ -8,8 +8,11 @@
 #include "SQLite_Backup.h"
 #include "SQLite_Connection.h"
 
+#include <algorithm>
 #include <any>
+#include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -81,6 +84,23 @@ namespace
         }
         std::string content((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
         return content;
+    }
+
+    std::string SnapshotPrefixFromTarget(const std::string& targetName)
+    {
+        std::string baseName = targetName;
+        const std::size_t dash = baseName.rfind('-');
+        if (dash != std::string::npos && dash + 1 < baseName.size() &&
+            std::all_of(baseName.begin() + static_cast<std::ptrdiff_t>(dash + 1), baseName.end(),
+                        [](const char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; }))
+        {
+            baseName.resize(dash);
+        }
+        if (baseName.size() < 19)
+        {
+            return {};
+        }
+        return baseName.substr(0, baseName.size() - 19);
     }
 } // namespace
 
@@ -257,6 +277,66 @@ int main()
         {
             return Fail("SQLite 源与目标位于同一存储时未被拒绝");
         }
+
+        Sql::DbPool& policyPool = Sql::DbPool::Instance();
+        Sql::SQLite::Config policyTarget;
+        policyTarget.path = (base / "policy_count").u8string();
+        Sql::DbPoolBackupConfig policyConfig;
+        policyConfig.mode = Sql::DbPoolBackupMode::DatabaseOnly;
+        policyConfig.targetDatabaseType = "sqlite";
+        policyConfig.targetConnectionConfig = policyTarget;
+        policyConfig.maxBackups = 0;
+        policyPool.SetSnapshotMaxCount(1);
+        policyPool.SetSnapshotRetentionSeconds(0);
+        Sql::DbPoolBackupReport policyFirst;
+        Sql::DbPoolBackupReport policySecond;
+        if (!component.Backup(source, policyConfig, policyFirst, error) || policyFirst.databaseOutput.empty() ||
+            !component.Backup(source, policyConfig, policySecond, error) || policySecond.databaseOutput.empty())
+        {
+            return Fail("快照数量上限测试备份失败");
+        }
+        if (CountSnapshotFiles(base / "policy_count") != 1 || fs::exists(fs::u8path(policyFirst.databaseOutput)) ||
+            !fs::exists(fs::u8path(policySecond.databaseOutput)))
+        {
+            return Fail("SetSnapshotMaxCount 未按上限清理历史快照");
+        }
+
+        policyPool.SetSnapshotMaxCount(0);
+        policyPool.SetSnapshotRetentionSeconds(3600);
+        policyTarget.path = (base / "policy_age").u8string();
+        policyConfig.targetConnectionConfig = policyTarget;
+        Sql::DbPoolBackupReport ageFirst;
+        Sql::DbPoolBackupReport ageSecond;
+        if (!component.Backup(source, policyConfig, ageFirst, error) || ageFirst.databaseOutput.empty())
+        {
+            return Fail("快照保留时长测试首次备份失败");
+        }
+        const fs::path ageDirectory = base / "policy_age";
+        const std::string targetName = fs::u8path(ageFirst.databaseOutput).stem().u8string();
+        const std::string prefix = SnapshotPrefixFromTarget(targetName);
+        if (prefix.empty())
+        {
+            return Fail("无法推导快照名称前缀");
+        }
+        const fs::path expiredSnapshot = ageDirectory / fs::u8path(prefix + "20000101_000000_000.sqlite");
+        {
+            std::ofstream marker(expiredSnapshot, std::ios::binary | std::ios::trunc);
+            if (!marker)
+            {
+                return Fail("无法创建过期快照测试文件");
+            }
+        }
+        if (!component.Backup(source, policyConfig, ageSecond, error) || ageSecond.databaseOutput.empty())
+        {
+            return Fail("快照保留时长测试第二次备份失败");
+        }
+        if (fs::exists(expiredSnapshot) || CountSnapshotFiles(ageDirectory) != 2 ||
+            !fs::exists(fs::u8path(ageSecond.databaseOutput)))
+        {
+            return Fail("SetSnapshotRetentionSeconds 未清理过期历史快照或误删本次快照");
+        }
+        policyPool.SetSnapshotMaxCount(0);
+        policyPool.SetSnapshotRetentionSeconds(0);
     }
 
     {

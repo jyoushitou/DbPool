@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -35,6 +36,24 @@ namespace Sql::Detail
         {
             static std::unordered_map<std::string, std::shared_ptr<DbPoolSnapshotDriver>> drivers;
             return drivers;
+        }
+
+        struct SnapshotRetentionPolicy
+        {
+            std::size_t maxCount = 0;
+            unsigned int retentionSeconds = 0;
+        };
+
+        std::mutex& SnapshotPolicyMutex()
+        {
+            static std::mutex mutex;
+            return mutex;
+        }
+
+        SnapshotRetentionPolicy& SnapshotPolicyState()
+        {
+            static SnapshotRetentionPolicy policy;
+            return policy;
         }
 
         /// @brief 将适配器名称规范化为小写并去掉首尾空白
@@ -190,6 +209,49 @@ namespace Sql::Detail
             return true;
         }
 
+        /// @brief 解析快照名称中的本地时间戳，用于按保留时长清理
+        bool ParseSnapshotTimestamp(const std::string& suffix, std::time_t& timestamp)
+        {
+            if (!LooksLikeSnapshotSuffix(suffix))
+            {
+                return false;
+            }
+            const auto number = [&suffix](std::size_t position, std::size_t length)
+            {
+                int value = 0;
+                for (std::size_t i = 0; i < length; ++i)
+                {
+                    value = value * 10 + (suffix[position + i] - '0');
+                }
+                return value;
+            };
+            const int year = number(0, 4);
+            const int month = number(4, 2);
+            const int day = number(6, 2);
+            const int hour = number(9, 2);
+            const int minute = number(11, 2);
+            const int second = number(13, 2);
+            if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60)
+            {
+                return false;
+            }
+            std::tm local{};
+            local.tm_year = year - 1900;
+            local.tm_mon = month - 1;
+            local.tm_mday = day;
+            local.tm_hour = hour;
+            local.tm_min = minute;
+            local.tm_sec = second;
+            local.tm_isdst = -1;
+            const std::time_t value = std::mktime(&local);
+            if (value == static_cast<std::time_t>(-1))
+            {
+                return false;
+            }
+            timestamp = value;
+            return true;
+        }
+
         /// @brief 生成带 schema 的标识符 SQL 片段
         std::string QualifiedName(const DbPoolSnapshotDriver& driver, const std::string& schema,
                                   const std::string& table)
@@ -252,6 +314,24 @@ namespace Sql::Detail
             return name;
         }
     } // namespace
+
+    void SetSnapshotMaxCountPolicy(std::size_t maxCount)
+    {
+        std::lock_guard<std::mutex> lock(SnapshotPolicyMutex());
+        SnapshotPolicyState().maxCount = maxCount;
+    }
+
+    void SetSnapshotRetentionSecondsPolicy(unsigned int seconds)
+    {
+        std::lock_guard<std::mutex> lock(SnapshotPolicyMutex());
+        SnapshotPolicyState().retentionSeconds = seconds;
+    }
+
+    std::pair<std::size_t, unsigned int> GetSnapshotRetentionPolicy()
+    {
+        std::lock_guard<std::mutex> lock(SnapshotPolicyMutex());
+        return {SnapshotPolicyState().maxCount, SnapshotPolicyState().retentionSeconds};
+    }
 
     void RegisterSnapshotDriver(std::shared_ptr<DbPoolSnapshotDriver> driver)
     {
@@ -812,7 +892,15 @@ namespace Sql::Detail
             targetConnection.reset();
             targetCreated = false;
 
-            if (config.maxBackups > 0)
+            const std::pair<std::size_t, unsigned int> retentionPolicy = GetSnapshotRetentionPolicy();
+            const std::size_t configuredMaxCount = config.maxBackups;
+            const std::size_t globalMaxCount = retentionPolicy.first;
+            const std::size_t effectiveMaxCount =
+                configuredMaxCount > 0 && globalMaxCount > 0
+                    ? std::min(configuredMaxCount, globalMaxCount)
+                    : (configuredMaxCount > 0 ? configuredMaxCount : globalMaxCount);
+            const unsigned int retentionSeconds = retentionPolicy.second;
+            if (effectiveMaxCount > 0 || retentionSeconds > 0)
             {
                 try
                 {
@@ -835,18 +923,9 @@ namespace Sql::Detail
                             }
                         }
                         std::sort(matching.begin(), matching.end());
-                        while (matching.size() > config.maxBackups)
+                        bool dropFailed = false;
+                        const auto dropOne = [&](const std::string& victimName) -> bool
                         {
-                            auto victim = matching.begin();
-                            if (*victim == targetName)
-                            {
-                                ++victim;
-                                if (victim == matching.end())
-                                {
-                                    break;
-                                }
-                            }
-                            const std::string victimName = *victim;
                             std::string dropError;
                             bool dropped = false;
                             try
@@ -865,6 +944,59 @@ namespace Sql::Detail
                             if (!dropped)
                             {
                                 warnings.push_back("清理旧数据库快照失败：" + victimName + "：" + dropError);
+                                dropFailed = true;
+                                return false;
+                            }
+                            return true;
+                        };
+
+                        if (retentionSeconds > 0)
+                        {
+                            const std::time_t now = std::time(nullptr);
+                            if (now == static_cast<std::time_t>(-1))
+                            {
+                                warnings.push_back("按保留时长清理旧数据库快照失败：获取当前时间失败");
+                            }
+                            else
+                            {
+                                for (auto it = matching.begin(); it != matching.end();)
+                                {
+                                    if (*it == targetName)
+                                    {
+                                        ++it;
+                                        continue;
+                                    }
+                                    std::time_t created = 0;
+                                    if (ParseSnapshotTimestamp(it->substr(prefix.size()), created) && now > created &&
+                                        static_cast<unsigned long long>(now - created) >=
+                                            static_cast<unsigned long long>(retentionSeconds))
+                                    {
+                                        if (!dropOne(*it))
+                                        {
+                                            break;
+                                        }
+                                        it = matching.erase(it);
+                                        continue;
+                                    }
+                                    ++it;
+                                }
+                            }
+                        }
+
+                        while (!dropFailed && effectiveMaxCount > 0 && matching.size() > effectiveMaxCount)
+                        {
+                            auto victim = matching.begin();
+                            if (*victim == targetName)
+                            {
+                                ++victim;
+                                if (victim == matching.end())
+                                {
+                                    break;
+                                }
+                            }
+                            const std::string victimName = *victim;
+                            if (!dropOne(victimName))
+                            {
                                 break;
                             }
                             matching.erase(victim);
@@ -913,5 +1045,15 @@ namespace Sql
     std::vector<std::string> DbPool::GetSnapshotDriverNames() const
     {
         return Detail::ListSnapshotDrivers();
+    }
+
+    void DbPool::SetSnapshotMaxCount(std::size_t maxCount)
+    {
+        Detail::SetSnapshotMaxCountPolicy(maxCount);
+    }
+
+    void DbPool::SetSnapshotRetentionSeconds(unsigned int seconds)
+    {
+        Detail::SetSnapshotRetentionSecondsPolicy(seconds);
     }
 } // namespace Sql
