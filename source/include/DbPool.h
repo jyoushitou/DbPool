@@ -362,6 +362,9 @@ namespace Sql
         /// @brief 统一缓存与修改频率统计的内部状态
         struct CacheState;
 
+        /// @brief 应用缓存配置并清空缓存与修改频率统计（由 initImpl 在连接池锁内调用）
+        void ConfigureCacheState(const DbPoolCacheConfig& config);
+
         /// @brief 将借出连接成功执行的查询结果写入统一缓存或清空缓存
         void RecordConnectionQuery(const std::string& sql, const QueryResult& result);
 

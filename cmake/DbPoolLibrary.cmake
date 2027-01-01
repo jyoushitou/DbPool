@@ -160,6 +160,10 @@ add_library(dbpool_core ${_dbpool_library_type}
     "${DBPOOL_SOURCE_ROOT}/Common/source/DbPoolSnapshot.cpp"
     "${DBPOOL_SOURCE_ROOT}/source/include/DbPoolProcess.h"
     "${DBPOOL_SOURCE_ROOT}/source/source/DbPool.cpp"
+    "${DBPOOL_SOURCE_ROOT}/source/source/DbPoolBackup.cpp"
+    "${DBPOOL_SOURCE_ROOT}/source/source/DbPoolCache.cpp"
+    "${DBPOOL_SOURCE_ROOT}/source/source/DbPoolQuerySupport.cpp"
+    "${DBPOOL_SOURCE_ROOT}/source/source/DbPoolQuerySupport.h"
     ${DBPOOL_CORE_PUBLIC_HEADERS})
 dbpool_configure_target(dbpool_core dbpool_core core)
 target_include_directories(dbpool_core

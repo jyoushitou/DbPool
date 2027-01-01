@@ -34,7 +34,7 @@ DbPool 将数据库访问拆成**通用单连接接口**、四个**单连接封�
   `Sql::MySQL::Connection`、`Sql::SQLite::Connection`、`Sql::PostgreSQL::Connection`、
   `Sql::SQLServer::Connection`，直接调用 MySQL C API / SQLite3 C API / libpq C API /
   ODBC C API 建立连接并执行 SQL。
-- **通用连接池**（`source/include/DbPool.h` / `source/source/DbPool.cpp`）：`Sql::DbPool` 完成预创建、
+- **通用连接池**（`source/include/DbPool.h` / `source/source/DbPool*.cpp`）：`Sql::DbPool` 完成预创建、
   等待队列、空闲回收与 Ping 失败重建；`init<TConnection>(poolConfig, connectionConfig)` 指定后端连接类型和配置，
   连接池采用懒汉单例，空闲连接由池强持有，借出期间只保存 `weak_ptr`，并通过 `GetConnection()` 返回 `shared_ptr`。
 
@@ -114,7 +114,8 @@ DbPool/
 ├── ports/jyoushitou-dbpool/           # vcpkg 覆盖端口（features: mysql/sqlite/postgresql/sqlserver）
 ├── source/                            # ★ 通用连接池核心
 │   ├── include/                       # DbPool.h / DbPoolProcess.h（内部子进程工具）
-│   └── source/DbPool.cpp              # 通用连接池与备份调度实现
+│   └── source/                        # DbPool.cpp（生命周期）/ DbPoolBackup.cpp（备份调度）
+│                                      # DbPoolCache.cpp（缓存）/ DbPoolQuerySupport.cpp（SQL 解析与主键辅助）
 └── README.md
 ```
 
